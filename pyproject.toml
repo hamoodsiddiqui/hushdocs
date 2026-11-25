@@ -2,7 +2,7 @@
 name = "mcp-rag"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["pymupdf"]
+dependencies = ["pymupdf", "llama-index-core==0.14.26"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
