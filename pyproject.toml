@@ -2,7 +2,7 @@
 name = "mcp-rag"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["numpy", "pymupdf", "llama-index-core==0.14.26", "llama-index-embeddings-huggingface==0.9.0"]
+dependencies = ["numpy", "pymupdf", "llama-index-core==0.14.26", "llama-index-embeddings-huggingface==0.9.0", "qdrant-client==1.20.0", "llama-index-vector-stores-qdrant==0.11.0"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
