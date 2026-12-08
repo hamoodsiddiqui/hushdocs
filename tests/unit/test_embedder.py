@@ -1,6 +1,8 @@
+import pytest
 from llama_index.core import MockEmbedding
 from llama_index.core.schema import TextNode
 
+from mcp_rag.embeddings import embedder
 from mcp_rag.embeddings.embedder import embed_chunks
 
 
@@ -47,3 +49,25 @@ def test_metadata_is_embedded_with_text():
 
 def test_empty_input_gives_empty_list():
     assert embed_chunks([], MockEmbedding(embed_dim=8)) == []
+
+
+# --- get_embed_model: missing model in offline mode ---
+
+def raise_oserror(**kwargs):
+    raise OSError("couldn't connect to 'https://huggingface.co'")
+
+
+def test_missing_model_offline_gives_download_hint(monkeypatch):
+    monkeypatch.setattr(embedder, "HuggingFaceEmbedding", raise_oserror)
+    monkeypatch.setattr(embedder, "is_offline_mode", lambda: True)
+
+    with pytest.raises(OSError, match="HF_HUB_OFFLINE=0"):
+        embedder.get_embed_model("some/model")
+
+
+def test_missing_model_online_keeps_original_error(monkeypatch):
+    monkeypatch.setattr(embedder, "HuggingFaceEmbedding", raise_oserror)
+    monkeypatch.setattr(embedder, "is_offline_mode", lambda: False)
+
+    with pytest.raises(OSError, match="couldn't connect"):
+        embedder.get_embed_model("some/model")
