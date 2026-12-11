@@ -5,7 +5,8 @@ import pytest
 from llama_index.core import MockEmbedding
 from llama_index.core.schema import NodeWithScore, TextNode
 
-from mcp_rag.search import default_overlap, format_hit, index_pdfs, main
+from mcp_rag.retrieval.vector_store import DEFAULT_INDEX_PATH
+from mcp_rag.search import build_parser, default_overlap, format_hit, index_pdfs, main
 
 FAKE = MockEmbedding(embed_dim=4)
 
@@ -79,19 +80,6 @@ def test_index_pdfs_skips_blank_pages(tmp_path):
     assert [c.metadata["page"] for c in chunks] == [2]
 
 
-# --- main ---
-
-def test_main_prints_k_results(tmp_path, capsys):
-    make_pdf(tmp_path / "a.pdf", ["one", "two", "three"])
-
-    code = main(["question?", str(tmp_path / "a.pdf"), "-k", "2"], embed_model=FAKE)
-
-    lines = capsys.readouterr().out.strip().splitlines()
-    assert code == 0
-    assert len(lines) == 2
-    assert lines[0].startswith("1. [")
-
-
 def test_index_pdfs_smaller_chunk_size_gives_more_chunks(tmp_path):
     pdf = tmp_path / "a.pdf"
     doc = pymupdf.open()
@@ -108,35 +96,44 @@ def test_index_pdfs_smaller_chunk_size_gives_more_chunks(tmp_path):
     assert len(small) > 1
 
 
-def test_main_full_flag_prints_whole_chunk(tmp_path, capsys):
-    pdf = tmp_path / "a.pdf"
-    doc = pymupdf.open()
-    # several short lines (one long line would run off the page): >120 chars
-    doc.new_page().insert_text((72, 72), "\n".join(["word " * 8] * 5 + ["THE_END"]))
-    doc.save(pdf)
-    doc.close()
+# --- build_parser ---
 
-    main(["q?", str(pdf), "--full"], embed_model=FAKE)
+def test_parser_index_takes_pdfs_and_chunk_options():
+    args = build_parser().parse_args(["index", "a.pdf", "b.pdf", "--chunk-size", "128"])
 
-    assert "THE_END" in capsys.readouterr().out
-
-
-def test_main_small_chunk_size_uses_safe_overlap(tmp_path, capsys):
-    make_pdf(tmp_path / "a.pdf", ["one"])
-
-    # overlap 200 would be > chunk size 64 and crash; default must adapt
-    assert main(["q?", str(tmp_path / "a.pdf"), "--chunk-size", "64"], embed_model=FAKE) == 0
+    assert args.command == "index"
+    assert args.pdfs == ["a.pdf", "b.pdf"]
+    assert args.chunk_size == 128
+    assert args.chunk_overlap is None  # filled in later by default_overlap
+    assert args.store == DEFAULT_INDEX_PATH
 
 
-def test_main_no_text_returns_error_code(tmp_path, capsys):
-    make_pdf(tmp_path / "scan.pdf", [""])
+def test_parser_search_takes_question_k_full_store(tmp_path):
+    args = build_parser().parse_args(["search", "pay?", "-k", "5", "--full", "--store", str(tmp_path)])
 
-    code = main(["question?", str(tmp_path / "scan.pdf")], embed_model=FAKE)
+    assert (args.command, args.question, args.k, args.full) == ("search", "pay?", 5, True)
+    assert args.store == tmp_path
+
+
+def test_parser_requires_a_command():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([])
+
+
+def test_parser_search_has_no_chunk_options():
+    with pytest.raises(SystemExit):  # chunking only matters when indexing
+        build_parser().parse_args(["search", "q?", "--chunk-size", "64"])
+
+
+# --- run_search ---
+
+def test_search_without_index_fails_fast(tmp_path, capsys):
+    missing = tmp_path / "no-index"
+
+    # embed_model=None: would load bge-m3 if reached, so this also proves
+    # the check happens before the slow model load
+    code = main(["search", "q?", "--store", str(missing)])
 
     assert code == 1
-    assert "No extractable text" in capsys.readouterr().out
-
-
-def test_main_missing_file_raises(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        main(["question?", str(tmp_path / "nope.pdf")], embed_model=FAKE)
+    assert "No index" in capsys.readouterr().out
+    assert not missing.exists()  # no empty folder created
