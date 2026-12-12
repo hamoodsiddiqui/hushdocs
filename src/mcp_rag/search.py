@@ -133,13 +133,24 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         print("No extractable text found (scanned PDF? OCR comes in v0.7).")
         return 1
 
+    # Only files that produced chunks may replace their old version: a
+    # file with no text now must not wipe what was indexed before.
+    with_text = {c.metadata["source"] for c in chunks}
+    replaced = [name for name in clashes if name in with_text]
+    no_text = sorted({Path(p).name for p in args.pdfs} - with_text)
+    if no_text:
+        print(f"No extractable text, skipped: {', '.join(no_text)}.")
+    kept = [name for name in clashes if name not in with_text]
+    if kept:
+        print(f"Kept the old indexed version of: {', '.join(kept)}.")
+
     # Delete only now, after embedding worked: a failure above keeps the old version.
     with open_store(args.store) as store:
-        removed = sum(delete_source(store, name) for name in clashes)
+        removed = sum(delete_source(store, name) for name in replaced)
         written = add_chunks(store, chunks)
-    if clashes:
-        print(f"Replaced {', '.join(clashes)} (removed {removed} old chunks).")
-    print(f"Indexed {written} chunks from {len(args.pdfs)} file(s) into {args.store}")
+    if replaced:
+        print(f"Replaced {', '.join(replaced)} (removed {removed} old chunks).")
+    print(f"Indexed {written} chunks from {len(with_text)} file(s) into {args.store}")
     return 0
 
 

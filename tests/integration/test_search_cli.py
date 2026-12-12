@@ -108,6 +108,40 @@ def test_overwrite_with_no_text_keeps_old_version(tmp_path):
     assert stored_count(store) == 2  # nothing deleted when nothing could replace it
 
 
+def test_overwrite_many_files_keeps_old_version_of_one_with_no_text(tmp_path, capsys):
+    """Bug found in review: a blank new a.pdf used to wipe the old a.pdf
+    whenever another file in the same command had text."""
+    store = str(tmp_path / "index")
+    main(["index", make_pdf(tmp_path / "a.pdf", ["one", "two"]), "--store", store], embed_model=FAKE)
+    main(["index", make_pdf(tmp_path / "b.pdf", ["three"]), "--store", store], embed_model=FAKE)
+    capsys.readouterr()
+
+    blank_a = make_pdf(tmp_path / "a.pdf", [""])
+    new_b = make_pdf(tmp_path / "b.pdf", ["four", "five"])
+    code = main(["index", blank_a, new_b, "--overwrite", "--store", store], embed_model=FAKE)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "No extractable text, skipped: a.pdf" in out
+    assert "Kept the old indexed version of: a.pdf" in out
+    assert "Replaced b.pdf (removed 1 old chunks)" in out
+    assert "from 1 file(s)" in out
+    assert stored_count(store) == 4  # a.pdf's 2 old + b.pdf's 2 new
+
+
+def test_index_reports_skipped_blank_file_among_others(tmp_path, capsys):
+    store = str(tmp_path / "index")
+    blank = make_pdf(tmp_path / "scan.pdf", [""])
+    good = make_pdf(tmp_path / "a.pdf", ["one"])
+
+    code = main(["index", blank, good, "--store", store], embed_model=FAKE)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "No extractable text, skipped: scan.pdf" in out
+    assert "Indexed 1 chunks from 1 file(s)" in out
+
+
 def test_same_name_twice_in_one_command_is_refused(tmp_path, capsys):
     (tmp_path / "x").mkdir()
     (tmp_path / "y").mkdir()
