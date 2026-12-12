@@ -8,8 +8,10 @@ from mcp_rag.retrieval.similarity import top_k
 from mcp_rag.retrieval.vector_store import (
     CHUNK_ID_KEY,
     add_chunks,
+    delete_source,
     open_store,
     query_store,
+    source_exists,
 )
 
 TEXTS = {1: "Invoices must be paid within 30 days.", 2: "Cats sleep most of the day.", 3: "Late payment costs a fee."}
@@ -136,3 +138,53 @@ def test_k_below_one_raises(tmp_path):
     with open_store(tmp_path) as store:
         with pytest.raises(ValueError, match="k must be"):
             query_store(store, PAYMENT_QUESTION, k=0)
+
+
+# --- source_exists / delete_source ---
+
+def b_pdf_chunk():
+    chunks = chunk_documents([Document(id_="b.pdf#page=1", text="Dogs bark.", metadata={"source": "b.pdf", "page": 1})])
+    chunks[0].embedding = [0.0, 0.0, 1.0]
+    return chunks
+
+
+def test_source_exists_on_empty_index_is_false(tmp_path):
+    with open_store(tmp_path) as store:
+        assert source_exists(store, "a.pdf") is False
+
+
+def test_source_exists_only_for_indexed_files(tmp_path):
+    with open_store(tmp_path) as store:
+        add_chunks(store, make_chunks())
+        assert source_exists(store, "a.pdf") is True
+        assert source_exists(store, "b.pdf") is False
+
+
+def test_delete_source_removes_only_that_file(tmp_path):
+    with open_store(tmp_path) as store:
+        add_chunks(store, make_chunks() + b_pdf_chunk())
+        assert delete_source(store, "a.pdf") == 3
+        assert source_exists(store, "a.pdf") is False
+        assert source_exists(store, "b.pdf") is True
+        assert count(store) == 1
+
+
+def test_delete_missing_source_returns_zero(tmp_path):
+    with open_store(tmp_path) as store:
+        assert delete_source(store, "a.pdf") == 0  # no collection yet
+        add_chunks(store, b_pdf_chunk())
+        assert delete_source(store, "a.pdf") == 0
+        assert count(store) == 1
+
+
+def test_upsert_alone_leaves_stale_chunks_delete_first_does_not(tmp_path):
+    """Why overwrite must delete: a shorter new version keeps old pages."""
+    shorter = [c for c in make_chunks() if c.metadata["page"] == 1]
+    with open_store(tmp_path) as store:
+        add_chunks(store, make_chunks())
+        add_chunks(store, shorter)
+        assert count(store) == 3  # pages 2 and 3 are stale
+
+        delete_source(store, "a.pdf")
+        add_chunks(store, shorter)
+        assert count(store) == 1

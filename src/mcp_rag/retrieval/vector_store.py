@@ -15,7 +15,7 @@ from pathlib import Path
 from llama_index.core.schema import NodeWithScore, TextNode
 from llama_index.core.vector_stores.types import VectorStoreQuery
 from llama_index.vector_stores.qdrant import QdrantVectorStore
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 
 # The readable ID is kept in metadata under this key.
 CHUNK_ID_KEY = "chunk_id"
@@ -91,6 +91,39 @@ def add_chunks(store: QdrantVectorStore, chunks: list[TextNode]) -> int:
     if nodes:
         store.add(nodes)
     return len(nodes)
+
+
+def _source_filter(source: str) -> models.Filter:
+    """Match every point whose payload `source` equals the file name."""
+    return models.Filter(
+        must=[models.FieldCondition(key="source", match=models.MatchValue(value=source))]
+    )
+
+
+def source_exists(store: QdrantVectorStore, source: str) -> bool:
+    """True if any chunk of the file `source` (e.g. "a.pdf") is indexed.
+
+    Used before indexing: a second file with the same name would clash
+    with the first one's IDs, so the caller must rename or overwrite.
+    """
+    if not store.client.collection_exists(store.collection_name):
+        return False
+    hits = store.client.count(store.collection_name, count_filter=_source_filter(source), exact=True)
+    return hits.count > 0
+
+
+def delete_source(store: QdrantVectorStore, source: str) -> int:
+    """Delete every chunk of the file `source`; return how many were removed.
+
+    Needed for overwrite: upserting the new version alone would leave
+    stale chunks behind when it has fewer chunks than the old one.
+    """
+    if not source_exists(store, source):
+        return 0
+    flt = _source_filter(source)
+    removed = store.client.count(store.collection_name, count_filter=flt, exact=True).count
+    store.client.delete(store.collection_name, points_selector=models.FilterSelector(filter=flt))
+    return removed
 
 
 def query_store(
