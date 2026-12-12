@@ -14,7 +14,7 @@ import pytest
 from llama_index.core import MockEmbedding
 
 from mcp_rag.retrieval.vector_store import open_store
-from mcp_rag.search import main
+from mcp_rag.search import already_indexed, main
 
 FAKE = MockEmbedding(embed_dim=4)
 
@@ -48,14 +48,93 @@ def test_index_saves_chunks_and_reports_count(tmp_path, capsys):
     assert stored_count(store) == 3
 
 
-def test_indexing_same_pdf_twice_does_not_duplicate(tmp_path):
+def test_indexing_same_name_again_is_refused_and_changes_nothing(tmp_path, capsys):
     pdf = make_pdf(tmp_path / "a.pdf", ["one", "two"])
     store = str(tmp_path / "index")
-
     main(["index", pdf, "--store", store], embed_model=FAKE)
-    main(["index", pdf, "--store", store], embed_model=FAKE)
+    capsys.readouterr()
 
+    # embed_model=None: would load bge-m3 if reached, so refusal is before the model
+    code = main(["index", pdf, "--store", store])
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "Already indexed: a.pdf" in out
+    assert "--overwrite" in out
     assert stored_count(store) == 2
+
+
+def test_overwrite_replaces_without_stale_chunks(tmp_path, capsys):
+    store = str(tmp_path / "index")
+    main(["index", make_pdf(tmp_path / "a.pdf", ["one", "two", "three"]), "--store", store], embed_model=FAKE)
+    capsys.readouterr()
+
+    shorter = make_pdf(tmp_path / "a.pdf", ["only one now"])  # same name, 1 page
+    code = main(["index", shorter, "--overwrite", "--store", store], embed_model=FAKE)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Replaced a.pdf (removed 3 old chunks)" in out
+    assert stored_count(store) == 1  # pages 2 and 3 are gone
+
+
+def test_overwrite_leaves_other_files_alone(tmp_path):
+    store = str(tmp_path / "index")
+    main(["index", make_pdf(tmp_path / "a.pdf", ["one"]), "--store", store], embed_model=FAKE)
+    main(["index", make_pdf(tmp_path / "b.pdf", ["two", "three"]), "--store", store], embed_model=FAKE)
+
+    main(["index", make_pdf(tmp_path / "a.pdf", ["new"]), "--overwrite", "--store", store], embed_model=FAKE)
+
+    assert stored_count(store) == 3
+
+
+def test_overwrite_on_new_file_just_indexes(tmp_path, capsys):
+    pdf = make_pdf(tmp_path / "a.pdf", ["one"])
+    code = main(["index", pdf, "--overwrite", "--store", str(tmp_path / "i")], embed_model=FAKE)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Replaced" not in out
+
+
+def test_overwrite_with_no_text_keeps_old_version(tmp_path):
+    store = str(tmp_path / "index")
+    main(["index", make_pdf(tmp_path / "a.pdf", ["one", "two"]), "--store", store], embed_model=FAKE)
+
+    blank = make_pdf(tmp_path / "a.pdf", [""])
+    code = main(["index", blank, "--overwrite", "--store", store], embed_model=FAKE)
+
+    assert code == 1
+    assert stored_count(store) == 2  # nothing deleted when nothing could replace it
+
+
+def test_same_name_twice_in_one_command_is_refused(tmp_path, capsys):
+    (tmp_path / "x").mkdir()
+    (tmp_path / "y").mkdir()
+    a = make_pdf(tmp_path / "x" / "report.pdf", ["one"])
+    b = make_pdf(tmp_path / "y" / "report.pdf", ["two"])
+    store = tmp_path / "index"
+
+    code = main(["index", a, b, "--store", str(store)])  # no model: refused first
+
+    assert code == 1
+    assert "Same file name given twice: report.pdf" in capsys.readouterr().out
+    assert not store.exists()
+
+
+# --- already_indexed ---
+
+def test_already_indexed_lists_only_names_in_the_index(tmp_path):
+    store = tmp_path / "index"
+    main(["index", make_pdf(tmp_path / "a.pdf", ["one"]), "--store", str(store)], embed_model=FAKE)
+
+    assert already_indexed(store, [tmp_path / "a.pdf", tmp_path / "b.pdf"]) == ["a.pdf"]
+
+
+def test_already_indexed_missing_store_is_empty_and_not_created(tmp_path):
+    store = tmp_path / "index"
+    assert already_indexed(store, ["a.pdf"]) == []
+    assert not store.exists()
 
 
 def test_index_adds_to_existing_index(tmp_path):

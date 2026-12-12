@@ -18,7 +18,14 @@ from mcp_rag.embeddings.embedder import embed_chunks, get_embed_model
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import load_pdf
-from mcp_rag.retrieval.vector_store import DEFAULT_INDEX_PATH, add_chunks, open_store, query_store
+from mcp_rag.retrieval.vector_store import (
+    DEFAULT_INDEX_PATH,
+    add_chunks,
+    delete_source,
+    open_store,
+    query_store,
+    source_exists,
+)
 
 
 def index_pdfs(
@@ -31,6 +38,27 @@ def index_pdfs(
     pages = [page for path in paths for page in load_pdf(path)]
     chunks = chunk_documents(pages_to_documents(pages), chunk_size, chunk_overlap)
     return embed_chunks(chunks, embed_model)
+
+
+def duplicate_names(paths: list[str | Path]) -> list[str]:
+    """File names given more than once in one command (e.g. a/x.pdf b/x.pdf).
+
+    Chunk IDs use only the file name, so the second would silently
+    overwrite the first.
+    """
+    names = [Path(p).name for p in paths]
+    return sorted({n for n in names if names.count(n) > 1})
+
+
+def already_indexed(store_path: str | Path, paths: list[str | Path]) -> list[str]:
+    """File names from `paths` that already have chunks in the index.
+
+    A missing index folder means nothing is indexed; it is not created.
+    """
+    if not Path(store_path).exists():
+        return []
+    with open_store(store_path) as store:
+        return sorted({Path(p).name for p in paths if source_exists(store, Path(p).name)})
 
 
 def default_overlap(chunk_size: int) -> int:
@@ -56,6 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("pdfs", nargs="+", help="one or more PDF files")
     index.add_argument("--chunk-size", type=int, default=CHUNK_SIZE, help="tokens per chunk")
     index.add_argument("--chunk-overlap", type=int, help="default: min(200, 20%% of size)")
+    index.add_argument(
+        "--overwrite", action="store_true", help="replace files whose name is already indexed"
+    )
 
     search = sub.add_parser("search", help="search the saved index (fast)")
     search.add_argument("question")
@@ -68,11 +99,29 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:
-    """Embed the PDFs and upsert them into the store. Exit code 1 if no text."""
-    # Before the slow model load, so a typo in a path is reported instantly.
+    """Embed the PDFs and save them to the store.
+
+    Same-name policy: a file name already in the index is refused unless
+    --overwrite is given; then its old chunks are deleted before the new
+    ones are added (no stale chunks). Exit code 1 on refusal or no text.
+    """
+    # Before the slow model load, so mistakes are reported instantly.
     for pdf in args.pdfs:
         if not Path(pdf).is_file():
             raise FileNotFoundError(f"PDF not found: {pdf}")
+
+    dupes = duplicate_names(args.pdfs)
+    if dupes:
+        print(f"Same file name given twice: {', '.join(dupes)}. Rename one and run again.")
+        return 1
+
+    clashes = already_indexed(args.store, args.pdfs)
+    if clashes and not args.overwrite:
+        print(
+            f"Already indexed: {', '.join(clashes)}. "
+            "Rename the file, or run again with --overwrite to replace it."
+        )
+        return 1
 
     overlap = args.chunk_overlap
     if overlap is None:
@@ -84,8 +133,12 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         print("No extractable text found (scanned PDF? OCR comes in v0.7).")
         return 1
 
+    # Delete only now, after embedding worked: a failure above keeps the old version.
     with open_store(args.store) as store:
+        removed = sum(delete_source(store, name) for name in clashes)
         written = add_chunks(store, chunks)
+    if clashes:
+        print(f"Replaced {', '.join(clashes)} (removed {removed} old chunks).")
     print(f"Indexed {written} chunks from {len(args.pdfs)} file(s) into {args.store}")
     return 0
 

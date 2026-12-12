@@ -6,7 +6,7 @@ from llama_index.core import MockEmbedding
 from llama_index.core.schema import NodeWithScore, TextNode
 
 from mcp_rag.retrieval.vector_store import DEFAULT_INDEX_PATH
-from mcp_rag.search import build_parser, default_overlap, format_hit, index_pdfs, main
+from mcp_rag.search import build_parser, default_overlap, duplicate_names, format_hit, index_pdfs, main
 
 FAKE = MockEmbedding(embed_dim=4)
 
@@ -137,3 +137,22 @@ def test_search_without_index_fails_fast(tmp_path, capsys):
     assert code == 1
     assert "No index" in capsys.readouterr().out
     assert not missing.exists()  # no empty folder created
+
+
+def test_duplicate_names_finds_same_name_in_different_folders():
+    assert duplicate_names(["x/report.pdf", "y/report.pdf", "a.pdf"]) == ["report.pdf"]
+
+
+def test_duplicate_names_empty_when_all_distinct():
+    assert duplicate_names(["a.pdf", "b.pdf"]) == []
+
+
+def test_parser_overwrite_defaults_off_and_can_be_set():
+    parser = build_parser()
+    assert parser.parse_args(["index", "a.pdf"]).overwrite is False
+    assert parser.parse_args(["index", "a.pdf", "--overwrite"]).overwrite is True
+
+
+def test_parser_search_has_no_overwrite():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["search", "q?", "--overwrite"])
