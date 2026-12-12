@@ -71,3 +71,24 @@ def test_missing_model_online_keeps_original_error(monkeypatch):
 
     with pytest.raises(OSError, match="couldn't connect"):
         embedder.get_embed_model("some/model")
+
+
+# --- model_kwargs: fp16 on GPU, fp32 on CPU ---
+
+def test_model_kwargs_gpu_uses_fp16():
+    import torch
+
+    assert embedder.model_kwargs(cuda_available=True) == {"torch_dtype": torch.float16}
+
+
+def test_model_kwargs_cpu_keeps_default_precision():
+    assert embedder.model_kwargs(cuda_available=False) == {}
+
+
+def test_get_embed_model_passes_model_kwargs(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(embedder, "HuggingFaceEmbedding", lambda **kw: seen.update(kw) or "model")
+    monkeypatch.setattr(embedder.torch.cuda, "is_available", lambda: False)
+
+    assert embedder.get_embed_model() == "model"
+    assert seen == {"model_name": embedder.EMBED_MODEL_NAME, "model_kwargs": {}}

@@ -1,10 +1,11 @@
 """Uses the real bge-m3 model (downloaded once, then cached)."""
 
 import numpy as np
+import torch
 import pytest
 from llama_index.core.schema import TextNode
 
-from mcp_rag.embeddings.embedder import EMBED_DIM, embed_chunks, get_embed_model
+from mcp_rag.embeddings.embedder import EMBED_DIM, EMBED_MODEL_NAME, embed_chunks, get_embed_model
 
 
 @pytest.fixture(scope="module")
@@ -52,3 +53,14 @@ def test_related_chunk_scores_higher_than_unrelated(model):
     q = model.get_query_embedding("When do I have to pay?")
 
     assert cosine(q, pay.embedding) > cosine(q, cat.embedding)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="fp16 is only used on a CUDA GPU")
+def test_gpu_model_is_fp16_and_matches_fp32(model):
+    from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+
+    assert next(model._model.parameters()).dtype == torch.float16
+    fp32 = HuggingFaceEmbedding(model_name=EMBED_MODEL_NAME)  # library default precision
+    texts = ["Invoices must be paid within 30 days.", "Cats sleep most of the day.", "x " * 900]
+    for text in texts:
+        assert cosine(model.get_text_embedding(text), fp32.get_text_embedding(text)) > 0.999
