@@ -47,6 +47,39 @@ def term_spans(text: str, terms: list[str]) -> list[PiiSpan]:
     return spans
 
 
+# A pattern's name becomes the placeholder kind, so it must look like
+# one: capital letters, digits and underscores, starting with a letter.
+PATTERN_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+
+
+def pattern_spans(text: str, patterns: dict[str, str]) -> list[PiiSpan]:
+    r"""Spans for every match of the user's named regex `patterns`.
+
+        pattern_spans(text, {"EMPLOYEE_ID": r"EMP-\d{6}"})  # -> <EMPLOYEE_ID_1>
+
+    - The name becomes the placeholder kind, so the LLM still knows what
+      kind of thing was hidden.
+    - A bad name or a broken regex raises ValueError right away, instead
+      of silently masking nothing.
+    - Case-sensitive unless the pattern says otherwise, e.g. "(?i)emp-\d+".
+    - Empty matches are skipped. Score 1.0: the user's choice wins overlaps.
+    """
+    spans = []
+    for name, regex in patterns.items():
+        if not PATTERN_NAME.fullmatch(name):
+            raise ValueError(
+                f"pattern name {name!r} must be capital letters, digits or _ (e.g. EMPLOYEE_ID)"
+            )
+        try:
+            compiled = re.compile(regex)
+        except re.error as err:
+            raise ValueError(f"pattern {name} is not a valid regex: {err}") from err
+        for m in compiled.finditer(text):
+            if m.end() > m.start():
+                spans.append(PiiSpan(name, m.start(), m.end(), 1.0, m.group(0)))
+    return spans
+
+
 def add_repeats(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) -> list[PiiSpan]:
     """`spans` plus every other whole-word occurrence of a detected value.
 
@@ -111,14 +144,20 @@ def mask_spans(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) 
     return "".join(parts), mapping
 
 
-def mask(text: str, mapping: Mapping | None = None, terms: list[str] = ()) -> tuple[str, Mapping]:
+def mask(
+    text: str,
+    mapping: Mapping | None = None,
+    terms: list[str] = (),
+    patterns: dict[str, str] | None = None,
+) -> tuple[str, Mapping]:
     """Detect PII in `text` (default entity kinds) and mask it, together
-    with the user's always-mask `terms`."""
-    return mask_spans(text, detect_pii(text) + term_spans(text, list(terms)), mapping)
+    with the user's always-mask `terms` and named regex `patterns`."""
+    spans = detect_pii(text) + term_spans(text, list(terms)) + pattern_spans(text, patterns or {})
+    return mask_spans(text, spans, mapping)
 
 
 # What a placeholder looks like: <PERSON_1>, <EMAIL_ADDRESS_12>.
-PLACEHOLDER = re.compile(r"<[A-Z][A-Z_]*_\d+>")
+PLACEHOLDER = re.compile(r"<[A-Z][A-Z0-9_]*_\d+>")
 
 
 def restore(text: str, mapping: Mapping) -> str:

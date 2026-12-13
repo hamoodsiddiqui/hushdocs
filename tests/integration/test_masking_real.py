@@ -24,3 +24,12 @@ def test_mask_with_always_mask_terms_end_to_end():
     assert "Acme Corp" not in masked and "Project Falcon" not in masked
     assert "<CUSTOM_1>" in masked and "<CUSTOM_2>" in masked
     assert "<PERSON_1>" in masked
+
+
+def test_mask_with_patterns_end_to_end():
+    text = "Jane Doe (EMP-123456) works on invoice INV-2024-0042."
+
+    masked, mapping = mask(text, patterns={"EMPLOYEE_ID": r"EMP-\d{6}", "INVOICE": r"INV-\d{4}-\d{4}"})
+
+    assert masked.startswith("<PERSON_1> (<EMPLOYEE_ID_1>) works on invoice <INVOICE_1>")
+    assert mapping["<EMPLOYEE_ID_1>"] == "EMP-123456"

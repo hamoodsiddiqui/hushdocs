@@ -250,3 +250,67 @@ def test_terms_and_detected_pii_mask_together():
 
     assert masked == "<PERSON_1> leads <CUSTOM_1>."
     assert restore(masked, mapping) == text
+
+
+# --- named patterns (pattern_spans) ---
+
+import pytest  # noqa: E402
+
+from mcp_rag.privacy.masking import pattern_spans  # noqa: E402
+
+
+def test_pattern_matches_become_named_placeholders():
+    text = "EMP-123456 reported to EMP-654321. EMP-123456 again."
+
+    masked, mapping = mask_spans(text, pattern_spans(text, {"EMPLOYEE_ID": r"EMP-\d{6}"}))
+
+    assert masked == "<EMPLOYEE_ID_1> reported to <EMPLOYEE_ID_2>. <EMPLOYEE_ID_1> again."
+    assert mapping == {"<EMPLOYEE_ID_1>": "EMP-123456", "<EMPLOYEE_ID_2>": "EMP-654321"}
+
+
+def test_several_patterns_at_once():
+    text = "Invoice INV-77 for case C2024/15."
+    spans = pattern_spans(text, {"INVOICE": r"INV-\d+", "CASE": r"C\d{4}/\d+"})
+
+    masked, _ = mask_spans(text, spans)
+
+    assert masked == "Invoice <INVOICE_1> for case <CASE_1>."
+
+
+def test_patterns_are_case_sensitive_unless_asked():
+    text = "EMP-1 and emp-2"
+
+    assert len(pattern_spans(text, {"EMP": r"EMP-\d"})) == 1
+    assert len(pattern_spans(text, {"EMP": r"(?i)emp-\d"})) == 2
+
+
+def test_name_with_digits_restores_correctly():
+    text = "Code AB12 here."
+    masked, mapping = mask_spans(text, pattern_spans(text, {"CODE2": r"AB\d\d"}))
+
+    assert masked == "Code <CODE2_1> here."
+    assert restore(masked, mapping) == text
+
+
+@pytest.mark.parametrize("name", ["employee_id", "1ID", "EMP-ID", ""])
+def test_bad_pattern_name_raises(name):
+    with pytest.raises(ValueError, match="pattern name"):
+        pattern_spans("x", {name: r"x"})
+
+
+def test_broken_regex_raises_clear_error():
+    with pytest.raises(ValueError, match="EMP is not a valid regex"):
+        pattern_spans("x", {"EMP": r"EMP-(\d"})
+
+
+def test_empty_matches_are_skipped():
+    assert pattern_spans("abc", {"NOTHING": r"\d*"}) == []
+
+
+def test_pattern_wins_overlap_with_detected_pii():
+    text = "Ticket JANE-42 opened."
+    spans = [span(text, "JANE", "PERSON")] + pattern_spans(text, {"TICKET": r"[A-Z]+-\d+"})
+
+    masked, _ = mask_spans(text, spans)
+
+    assert masked == "Ticket <TICKET_1> opened."
