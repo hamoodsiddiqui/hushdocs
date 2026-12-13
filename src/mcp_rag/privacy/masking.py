@@ -4,8 +4,10 @@
     # masked  == "<PERSON_1> emailed <EMAIL_ADDRESS_1>. <PERSON_1> called."
     # mapping == {"<PERSON_1>": "Jane Doe", "<EMAIL_ADDRESS_1>": "jane@example.com"}
 
-The mapping is the secret: it must never be sent to the LLM. Restoring
-(placeholders -> real values) is the next piece.
+    restore("<PERSON_1> was emailed.", mapping)  # -> "Jane Doe was emailed."
+
+The mapping is the secret: it must never be sent to the LLM. Restore
+only in one controlled place, after the LLM has answered.
 """
 
 import re
@@ -86,6 +88,22 @@ def mask_spans(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) 
 def mask(text: str, mapping: Mapping | None = None) -> tuple[str, Mapping]:
     """Detect PII in `text` (default entity kinds) and mask it."""
     return mask_spans(text, detect_pii(text), mapping)
+
+
+# What a placeholder looks like: <PERSON_1>, <EMAIL_ADDRESS_12>.
+PLACEHOLDER = re.compile(r"<[A-Z][A-Z_]*_\d+>")
+
+
+def restore(text: str, mapping: Mapping) -> str:
+    """Put the real values back: every placeholder found in `mapping` is
+    replaced by its original value.
+
+    - One pass over the text, so a restored value is never itself
+      restored again (even if it looks like a placeholder).
+    - A placeholder that is not in `mapping` (e.g. invented by the LLM)
+      is left as it is: guessing a value could show the wrong person.
+    """
+    return PLACEHOLDER.sub(lambda m: mapping.get(m.group(0), m.group(0)), text)
 
 
 def _kind(placeholder: str) -> str:

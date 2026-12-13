@@ -131,3 +131,50 @@ def test_very_short_values_are_not_repeated():
     masked, _ = mask_spans(text, [span(text, "Al", "PERSON")])
 
     assert masked == "<PERSON_1> said: All good, Al."
+
+
+# --- restore ---
+
+from mcp_rag.privacy.masking import restore  # noqa: E402
+
+
+def test_restore_undoes_mask():
+    masked, mapping = mask_spans(TEXT, SPANS)
+
+    assert restore(masked, mapping) == TEXT
+
+
+def test_restore_works_on_new_text_like_an_answer():
+    _, mapping = mask_spans(TEXT, SPANS)
+
+    answer = "<PERSON_2> was called by <PERSON_1>, who wrote from <EMAIL_ADDRESS_1>."
+    assert restore(answer, mapping) == "Bob was called by Jane Doe, who wrote from jane@example.com."
+
+
+def test_unknown_placeholder_is_left_as_is():
+    _, mapping = mask_spans(TEXT, SPANS)
+
+    assert restore("<PERSON_9> and <PERSON_1>", mapping) == "<PERSON_9> and Jane Doe"
+
+
+def test_double_digit_placeholders_are_not_confused():
+    mapping = {"<PERSON_1>": "Ann", "<PERSON_10>": "Ben"}
+
+    assert restore("<PERSON_10> met <PERSON_1>", mapping) == "Ben met Ann"
+
+
+def test_restored_value_is_not_restored_again():
+    mapping = {"<PERSON_1>": "<PERSON_2>", "<PERSON_2>": "Ben"}
+
+    assert restore("<PERSON_1>", mapping) == "<PERSON_2>"
+
+
+def test_text_without_placeholders_is_unchanged():
+    assert restore("Nothing to do <here>.", {"<PERSON_1>": "Ann"}) == "Nothing to do <here>."
+
+
+def test_restore_is_deterministic():
+    _, mapping = mask_spans(TEXT, SPANS)
+    answer = "<PERSON_1> and <PERSON_2>"
+
+    assert restore(answer, mapping) == restore(answer, mapping)
