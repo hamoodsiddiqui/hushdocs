@@ -21,6 +21,32 @@ Mapping = dict[str, str]  # placeholder -> original value
 MIN_REPEAT_LENGTH = 3
 
 
+# Placeholder kind for the user's own terms: <CUSTOM_1>, <CUSTOM_2>.
+CUSTOM = "CUSTOM"
+
+
+def term_spans(text: str, terms: list[str]) -> list[PiiSpan]:
+    """Spans for every occurrence of the user's always-mask `terms`.
+
+    - Case-insensitive and whole words only ("Acme" matches "ACME", not
+      "Acmes").
+    - Any whitespace between words matches, because PDFs often break a
+      name over two lines ("Acme\nCorp").
+    - Each span's `text` is the term as the user wrote it, so all case
+      variants share one placeholder (restore gives back that spelling).
+    - Score 1.0: the user's choice beats any detector in an overlap.
+    """
+    spans = []
+    for term in terms:
+        words = term.split()
+        if not words:
+            continue
+        pattern = r"\s+".join(re.escape(w) for w in words)
+        for m in re.finditer(rf"(?<!\w){pattern}(?!\w)", text, flags=re.IGNORECASE):
+            spans.append(PiiSpan(CUSTOM, m.start(), m.end(), 1.0, " ".join(words)))
+    return spans
+
+
 def add_repeats(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) -> list[PiiSpan]:
     """`spans` plus every other whole-word occurrence of a detected value.
 
@@ -73,7 +99,7 @@ def mask_spans(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) 
 
     parts, pos = [], 0
     for span in resolve_overlaps(add_repeats(text, spans, mapping)):
-        key = (span.kind, text[span.start : span.end])
+        key = (span.kind, span.text)
         if key not in placeholder_for:
             number = sum(1 for p in mapping if _kind(p) == span.kind) + 1
             placeholder = f"<{span.kind}_{number}>"
@@ -85,9 +111,10 @@ def mask_spans(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) 
     return "".join(parts), mapping
 
 
-def mask(text: str, mapping: Mapping | None = None) -> tuple[str, Mapping]:
-    """Detect PII in `text` (default entity kinds) and mask it."""
-    return mask_spans(text, detect_pii(text), mapping)
+def mask(text: str, mapping: Mapping | None = None, terms: list[str] = ()) -> tuple[str, Mapping]:
+    """Detect PII in `text` (default entity kinds) and mask it, together
+    with the user's always-mask `terms`."""
+    return mask_spans(text, detect_pii(text) + term_spans(text, list(terms)), mapping)
 
 
 # What a placeholder looks like: <PERSON_1>, <EMAIL_ADDRESS_12>.

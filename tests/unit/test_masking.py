@@ -178,3 +178,75 @@ def test_restore_is_deterministic():
     answer = "<PERSON_1> and <PERSON_2>"
 
     assert restore(answer, mapping) == restore(answer, mapping)
+
+
+# --- always-mask terms (term_spans) ---
+
+from mcp_rag.privacy.masking import CUSTOM, term_spans  # noqa: E402
+
+
+def test_term_is_found_case_insensitively():
+    text = "Acme Corp signed. ACME CORP paid. acme corp left."
+
+    spans = term_spans(text, ["Acme Corp"])
+
+    assert [text[s.start : s.end] for s in spans] == ["Acme Corp", "ACME CORP", "acme corp"]
+    assert all(s.kind == CUSTOM and s.score == 1.0 and s.text == "Acme Corp" for s in spans)
+
+
+def test_term_matches_whole_words_only():
+    text = "Acmes and NotAcme and Acme."
+
+    spans = term_spans(text, ["Acme"])
+
+    assert [(s.start, text[s.start : s.end]) for s in spans] == [(22, "Acme")]
+
+
+def test_term_split_over_a_line_break_still_matches():
+    text = "contract with Acme\nCorp in 2024"
+
+    spans = term_spans(text, ["Acme Corp"])
+
+    assert len(spans) == 1
+    assert text[spans[0].start : spans[0].end] == "Acme\nCorp"
+
+
+def test_blank_terms_are_ignored():
+    assert term_spans("anything", ["", "   "]) == []
+
+
+def test_terms_with_regex_characters_are_literal():
+    text = "Budget is $2.4M, not $2x4M."
+
+    spans = term_spans(text, ["$2.4M"])
+
+    assert [text[s.start : s.end] for s in spans] == ["$2.4M"]
+
+
+def test_case_variants_share_one_placeholder():
+    text = "Acme Corp signed. ACME CORP paid."
+
+    masked, mapping = mask_spans(text, term_spans(text, ["Acme Corp"]))
+
+    assert masked == "<CUSTOM_1> signed. <CUSTOM_1> paid."
+    assert mapping == {"<CUSTOM_1>": "Acme Corp"}
+
+
+def test_term_wins_overlap_with_detected_person():
+    text = "Paid by Jane Doe Consulting."
+    person = span(text, "Jane Doe", "PERSON")
+    spans = [person] + term_spans(text, ["Jane Doe Consulting"])
+
+    masked, _ = mask_spans(text, spans)
+
+    assert masked == "Paid by <CUSTOM_1>."
+
+
+def test_terms_and_detected_pii_mask_together():
+    text = "Jane Doe leads Project Falcon."
+    spans = [span(text, "Jane Doe", "PERSON")] + term_spans(text, ["Project Falcon"])
+
+    masked, mapping = mask_spans(text, spans)
+
+    assert masked == "<PERSON_1> leads <CUSTOM_1>."
+    assert restore(masked, mapping) == text

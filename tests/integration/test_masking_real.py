@@ -14,3 +14,13 @@ def test_mask_cv_like_text_end_to_end():
     assert "<EMAIL_ADDRESS_1>" in masked
     assert "jane.do>" not in masked and "<URL_" not in masked  # URL inside the email lost the overlap
     assert mapping["<PERSON_1>"] == "Jane Doe"
+
+
+def test_mask_with_always_mask_terms_end_to_end():
+    text = "Jane Doe from Acme Corp leads Project Falcon in Lisbon."
+
+    masked, mapping = mask(text, terms=["Acme Corp", "project falcon"])
+
+    assert "Acme Corp" not in masked and "Project Falcon" not in masked
+    assert "<CUSTOM_1>" in masked and "<CUSTOM_2>" in masked
+    assert "<PERSON_1>" in masked
