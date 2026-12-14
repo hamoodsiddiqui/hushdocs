@@ -384,3 +384,63 @@ def test_field_wins_overlap_with_detected_location():
     masked, _ = mask_spans(text, spans)
 
     assert masked == "Address: <ADDRESS_1>"
+
+
+# --- cutting labels out of detected spans (label_ranges, cut_at_labels) ---
+
+from mcp_rag.privacy.masking import cut_at_labels, label_ranges  # noqa: E402
+
+
+def test_label_ranges_cover_label_colon_and_spaces():
+    text = "Name: Jane\nAddress:  12 Baker Street"
+
+    (start, end), = label_ranges(text, DEFAULT_FIELDS)
+
+    assert text[start:end] == "Address:  "
+
+
+def test_label_ranges_need_a_value():
+    assert label_ranges("Address:", DEFAULT_FIELDS) == []
+
+
+def test_name_that_swallowed_the_next_label_is_cut():
+    text = "Jane Doe\nAddress: 12 Baker Street"
+    glued = span(text, "Jane Doe\nAddress", "PERSON")
+
+    (cut,) = cut_at_labels(text, [glued], label_ranges(text, DEFAULT_FIELDS))
+
+    assert (cut.kind, cut.text, cut.score) == ("PERSON", "Jane Doe", glued.score)
+    assert text[cut.start : cut.end] == "Jane Doe"
+
+
+def test_span_starting_at_label_keeps_part_after_it():
+    text = "Address: Lisbon"
+    found = span(text, "Address: Lisbon", "LOCATION")
+
+    (cut,) = cut_at_labels(text, [found], label_ranges(text, DEFAULT_FIELDS))
+
+    assert cut.text == "Lisbon"
+
+
+def test_span_inside_label_is_dropped():
+    text = "Date of birth: 1 May 2001"
+
+    assert cut_at_labels(text, [span(text, "Date of birth", "DATE_TIME")], label_ranges(text, DEFAULT_FIELDS)) == []
+
+
+def test_spans_away_from_labels_are_unchanged():
+    text = "Jane Doe lives here.\nDOB: 1 May 2001"
+    spans = [span(text, "Jane Doe", "PERSON")]
+
+    assert cut_at_labels(text, spans, label_ranges(text, DEFAULT_FIELDS)) == spans
+
+
+def test_cut_then_mask_keeps_label_and_real_name():
+    text = "Jane Doe\nAddress: 12 Baker Street\nJane Doe signed."
+    detected = [span(text, "Jane Doe\nAddress", "PERSON")]
+    spans = cut_at_labels(text, detected, label_ranges(text, DEFAULT_FIELDS)) + field_spans(text, DEFAULT_FIELDS)
+
+    masked, mapping = mask_spans(text, spans)
+
+    assert masked == "<PERSON_1>\nAddress: <ADDRESS_1>\n<PERSON_1> signed."
+    assert mapping["<PERSON_1>"] == "Jane Doe"

@@ -41,9 +41,9 @@ CV_FORM = "Jane Doe\nAddress: 12 Baker Street, London NW1 6XE\nDate of birth: 12
 def test_mask_labelled_fields_on_by_default():
     masked, mapping = mask(CV_FORM)
 
-    # Known issue, fixed in the next piece: spaCy reads "Jane Doe\nAddress"
-    # as one PERSON, so the "Address" label itself is swallowed.
-    assert ": <ADDRESS_1>\n" in masked
+    # spaCy reads "Jane Doe\nAddress" as one PERSON; the label is cut back out.
+    assert masked.startswith("<PERSON_1>\nAddress: <ADDRESS_1>\n")
+    assert mapping["<PERSON_1>"] == "Jane Doe"
     assert "Date of birth: <DATE_OF_BIRTH_1>\n" in masked
     assert mapping["<ADDRESS_1>"] == "12 Baker Street, London NW1 6XE"
     assert "Baker Street" not in masked and "12/03/1990" not in masked

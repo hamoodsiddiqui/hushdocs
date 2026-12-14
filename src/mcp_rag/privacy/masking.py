@@ -11,6 +11,7 @@ only in one controlled place, after the LLM has answered.
 """
 
 import re
+from dataclasses import replace
 
 from mcp_rag.privacy.pii import PiiSpan, detect_pii
 
@@ -109,6 +110,48 @@ def field_spans(text: str, fields: dict[str, str]) -> list[PiiSpan]:
     - A bad kind raises ValueError. Score 1.0: the user's choice wins.
     """
     spans = []
+    for kind, m in _field_matches(text, fields):
+        value = m.group(1).rstrip(".,;").rstrip()
+        if value:
+            start = m.start(1)
+            spans.append(PiiSpan(kind, start, start + len(value), 1.0, value))
+    return spans
+
+
+def label_ranges(text: str, fields: dict[str, str]) -> list[tuple[int, int]]:
+    """(start, end) of each field label in `text`: the label, its colon and
+    the whitespace up to the value."""
+    return [(m.start(), m.start(1)) for _, m in _field_matches(text, fields)]
+
+
+def cut_at_labels(text: str, spans: list[PiiSpan], labels: list[tuple[int, int]]) -> list[PiiSpan]:
+    """`spans` with any field label cut out: a label is never PII.
+
+    spaCy read "Jane Doe\nAddress" as one PERSON (PDF form lines have no
+    punctuation between them), which hid the label and stored the wrong
+    name. Cut, it becomes "Jane Doe".
+    - The part before the label is kept; if there is none, the part after.
+    - Surrounding whitespace is trimmed; a span left empty is dropped.
+    """
+    kept = []
+    for span in spans:
+        start, end = span.start, span.end
+        for label_start, label_end in labels:
+            if start < label_end and label_start < end:  # overlaps the label
+                if start < label_start:
+                    end = label_start
+                else:
+                    start = label_end
+        piece = text[start:end] if start < end else ""
+        if piece.strip():
+            start += len(piece) - len(piece.lstrip())
+            end -= len(piece) - len(piece.rstrip())
+            kept.append(replace(span, start=start, end=end, text=text[start:end]))
+    return kept
+
+
+def _field_matches(text: str, fields: dict[str, str]):
+    """(kind, match) for every labelled field; group 1 is the raw value."""
     for label, kind in fields.items():
         if not PATTERN_NAME.fullmatch(kind):
             raise ValueError(f"field kind {kind!r} must be capital letters, digits or _ (e.g. ADDRESS)")
@@ -119,11 +162,7 @@ def field_spans(text: str, fields: dict[str, str]) -> list[PiiSpan]:
         # \s* after the colon may cross a newline; [^\n]* then stays on one line.
         regex = rf"(?<!\w){name}[ \t]*:\s*([^\n]*\S)"
         for m in re.finditer(regex, text, flags=re.IGNORECASE):
-            value = m.group(1).rstrip(".,;").rstrip()
-            if value:
-                start = m.start(1)
-                spans.append(PiiSpan(kind, start, start + len(value), 1.0, value))
-    return spans
+            yield kind, m
 
 
 def add_repeats(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) -> list[PiiSpan]:
@@ -200,11 +239,12 @@ def mask(
     """Detect PII in `text` (default entity kinds) and mask it, together
     with the user's always-mask `terms`, named regex `patterns` and
     labelled `fields` (None means DEFAULT_FIELDS; {} turns them off)."""
+    fields = DEFAULT_FIELDS if fields is None else fields
     spans = (
-        detect_pii(text)
+        cut_at_labels(text, detect_pii(text), label_ranges(text, fields))
         + term_spans(text, list(terms))
         + pattern_spans(text, patterns or {})
-        + field_spans(text, DEFAULT_FIELDS if fields is None else fields)
+        + field_spans(text, fields)
     )
     return mask_spans(text, spans, mapping)
 
