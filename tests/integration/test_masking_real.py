@@ -33,3 +33,24 @@ def test_mask_with_patterns_end_to_end():
 
     assert masked.startswith("<PERSON_1> (<EMPLOYEE_ID_1>) works on invoice <INVOICE_1>")
     assert mapping["<EMPLOYEE_ID_1>"] == "EMP-123456"
+
+
+CV_FORM = "Jane Doe\nAddress: 12 Baker Street, London NW1 6XE\nDate of birth: 12/03/1990\nBorn in Lisbon."
+
+
+def test_mask_labelled_fields_on_by_default():
+    masked, mapping = mask(CV_FORM)
+
+    # Known issue, fixed in the next piece: spaCy reads "Jane Doe\nAddress"
+    # as one PERSON, so the "Address" label itself is swallowed.
+    assert ": <ADDRESS_1>\n" in masked
+    assert "Date of birth: <DATE_OF_BIRTH_1>\n" in masked
+    assert mapping["<ADDRESS_1>"] == "12 Baker Street, London NW1 6XE"
+    assert "Baker Street" not in masked and "12/03/1990" not in masked
+    assert "Born in <LOCATION_1>." in masked  # prose "Born in" is not a field
+
+
+def test_mask_labelled_fields_can_be_turned_off():
+    masked, _ = mask(CV_FORM, fields={})
+
+    assert "<ADDRESS_" not in masked and "12/03/1990" in masked

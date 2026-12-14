@@ -80,6 +80,52 @@ def pattern_spans(text: str, patterns: dict[str, str]) -> list[PiiSpan]:
     return spans
 
 
+# Labels whose value is personal on CVs and forms, and the placeholder
+# kind for that value. Presidio has no street-address recognizer, and
+# DATE_TIME is off (too noisy), so these fill both gaps. A general
+# address regex was rejected: formats differ by country, labels don't.
+DEFAULT_FIELDS = {
+    "Address": "ADDRESS",
+    "Date of birth": "DATE_OF_BIRTH",
+    "DOB": "DATE_OF_BIRTH",
+    "Born": "DATE_OF_BIRTH",
+}
+
+
+def field_spans(text: str, fields: dict[str, str]) -> list[PiiSpan]:
+    """Spans for the value after each labelled field, e.g. "DOB: 12/03/1990".
+
+        field_spans(text, {"Address": "ADDRESS"})  # "Address: <ADDRESS_1>"
+
+    - The label must be followed by ":", so "Born in Lisbon" in a sentence
+      is left alone; only form-style "Born: 1990" counts.
+    - Only the value is masked; the label stays, so the LLM still knows
+      what was there.
+    - The value runs to the end of its line. If nothing follows the colon
+      on that line (PDFs often put the value below), the next non-empty
+      line is taken instead.
+    - Labels are case-insensitive, whole words, any whitespace between
+      words. Trailing ".,;" is not part of the value.
+    - A bad kind raises ValueError. Score 1.0: the user's choice wins.
+    """
+    spans = []
+    for label, kind in fields.items():
+        if not PATTERN_NAME.fullmatch(kind):
+            raise ValueError(f"field kind {kind!r} must be capital letters, digits or _ (e.g. ADDRESS)")
+        words = label.split()
+        if not words:
+            continue
+        name = r"\s+".join(re.escape(w) for w in words)
+        # \s* after the colon may cross a newline; [^\n]* then stays on one line.
+        regex = rf"(?<!\w){name}[ \t]*:\s*([^\n]*\S)"
+        for m in re.finditer(regex, text, flags=re.IGNORECASE):
+            value = m.group(1).rstrip(".,;").rstrip()
+            if value:
+                start = m.start(1)
+                spans.append(PiiSpan(kind, start, start + len(value), 1.0, value))
+    return spans
+
+
 def add_repeats(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) -> list[PiiSpan]:
     """`spans` plus every other whole-word occurrence of a detected value.
 
@@ -149,10 +195,17 @@ def mask(
     mapping: Mapping | None = None,
     terms: list[str] = (),
     patterns: dict[str, str] | None = None,
+    fields: dict[str, str] | None = None,
 ) -> tuple[str, Mapping]:
     """Detect PII in `text` (default entity kinds) and mask it, together
-    with the user's always-mask `terms` and named regex `patterns`."""
-    spans = detect_pii(text) + term_spans(text, list(terms)) + pattern_spans(text, patterns or {})
+    with the user's always-mask `terms`, named regex `patterns` and
+    labelled `fields` (None means DEFAULT_FIELDS; {} turns them off)."""
+    spans = (
+        detect_pii(text)
+        + term_spans(text, list(terms))
+        + pattern_spans(text, patterns or {})
+        + field_spans(text, DEFAULT_FIELDS if fields is None else fields)
+    )
     return mask_spans(text, spans, mapping)
 
 

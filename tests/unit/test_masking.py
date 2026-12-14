@@ -314,3 +314,73 @@ def test_pattern_wins_overlap_with_detected_pii():
     masked, _ = mask_spans(text, spans)
 
     assert masked == "Ticket <TICKET_1> opened."
+
+
+# --- labelled fields (field_spans) ---
+
+from mcp_rag.privacy.masking import DEFAULT_FIELDS, field_spans  # noqa: E402
+
+
+def test_field_value_is_masked_and_label_kept():
+    text = "Name: Jane\nAddress: 12 Baker Street, London\nPhone: none"
+
+    masked, mapping = mask_spans(text, field_spans(text, DEFAULT_FIELDS))
+
+    assert masked == "Name: Jane\nAddress: <ADDRESS_1>\nPhone: none"
+    assert mapping == {"<ADDRESS_1>": "12 Baker Street, London"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Date of birth: 12/03/1990", "DATE OF BIRTH: 12/03/1990", "DOB: 12/03/1990", "dob : 12/03/1990", "Born: 12/03/1990"],
+)
+def test_birth_labels_give_date_of_birth(line):
+    spans = field_spans(line, DEFAULT_FIELDS)
+
+    assert [(s.kind, s.text) for s in spans] == [("DATE_OF_BIRTH", "12/03/1990")]
+
+
+def test_label_without_colon_is_ignored():
+    assert field_spans("Born in Lisbon. Her address is secret.", DEFAULT_FIELDS) == []
+
+
+def test_label_must_be_a_whole_word():
+    assert field_spans("Reborn: yes\nIPaddress: 10.0.0.1", DEFAULT_FIELDS) == []
+
+
+def test_value_on_next_line_is_taken():
+    text = "Address:\n  12 Baker Street\nPhone: none"
+
+    spans = field_spans(text, DEFAULT_FIELDS)
+
+    assert [s.text for s in spans] == ["12 Baker Street"]
+
+
+def test_trailing_punctuation_and_spaces_stay_out():
+    text = "DOB: 12 March 1990.   \nok"
+
+    assert [s.text for s in field_spans(text, DEFAULT_FIELDS)] == ["12 March 1990"]
+
+
+def test_label_words_may_be_split_over_lines():
+    text = "Date of\nbirth: 1 May 2001"
+
+    assert [s.text for s in field_spans(text, DEFAULT_FIELDS)] == ["1 May 2001"]
+
+
+def test_empty_label_is_skipped_and_nothing_after_colon_gives_nothing():
+    assert field_spans("Address:", {"": "X", "Address": "ADDRESS"}) == []
+
+
+def test_bad_field_kind_raises():
+    with pytest.raises(ValueError, match="field kind"):
+        field_spans("x", {"Address": "address"})
+
+
+def test_field_wins_overlap_with_detected_location():
+    text = "Address: 5 Main Road, Oslo"
+    spans = [span(text, "Oslo", "LOCATION")] + field_spans(text, DEFAULT_FIELDS)
+
+    masked, _ = mask_spans(text, spans)
+
+    assert masked == "Address: <ADDRESS_1>"
