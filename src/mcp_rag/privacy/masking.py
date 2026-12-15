@@ -202,7 +202,24 @@ def resolve_overlaps(spans: list[PiiSpan]) -> list[PiiSpan]:
     return sorted(kept, key=lambda s: s.start)
 
 
-def mask_spans(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) -> tuple[str, Mapping]:
+def drop_never(text: str, spans: list[PiiSpan], never: list[str]) -> list[PiiSpan]:
+    """`spans` minus those lying inside an occurrence of a never-mask term.
+
+        drop_never(text, spans, ["Chris Voss"])  # a book's author stays readable
+
+    - Occurrences are found like always-mask terms (`term_spans`):
+      case-insensitive, whole words, any whitespace between words.
+    - Only spans *inside* an occurrence are dropped: "Voss" inside
+      "Chris Voss" is kept as text, but a bigger span ("Chris Voss Jr")
+      stays masked, and so does a lone "Voss" elsewhere.
+    """
+    allowed = [(s.start, s.end) for s in term_spans(text, list(never))]
+    return [s for s in spans if not any(a <= s.start and s.end <= b for a, b in allowed)]
+
+
+def mask_spans(
+    text: str, spans: list[PiiSpan], mapping: Mapping | None = None, never: list[str] = ()
+) -> tuple[str, Mapping]:
     """Replace each span with a placeholder; return (masked text, mapping).
 
     - The same kind + value always gets the same placeholder, also across
@@ -210,13 +227,15 @@ def mask_spans(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) 
       chunks share placeholders).
     - Numbers count per kind in order of first appearance: <PERSON_1>, <PERSON_2>.
     - Every whole-word repeat of a known value is masked too (`add_repeats`).
+    - Spans inside a `never` term are left as text (`drop_never`), checked
+      after the repeats so a repeat can't bring them back.
     - The input mapping is not modified; an extended copy is returned.
     """
     mapping = dict(mapping or {})
     placeholder_for = {(_kind(p), value): p for p, value in mapping.items()}
 
     parts, pos = [], 0
-    for span in resolve_overlaps(add_repeats(text, spans, mapping)):
+    for span in resolve_overlaps(drop_never(text, add_repeats(text, spans, mapping), list(never))):
         key = (span.kind, span.text)
         if key not in placeholder_for:
             number = sum(1 for p in mapping if _kind(p) == span.kind) + 1
@@ -235,10 +254,12 @@ def mask(
     terms: list[str] = (),
     patterns: dict[str, str] | None = None,
     fields: dict[str, str] | None = None,
+    never: list[str] = (),
 ) -> tuple[str, Mapping]:
     """Detect PII in `text` (default entity kinds) and mask it, together
     with the user's always-mask `terms`, named regex `patterns` and
-    labelled `fields` (None means DEFAULT_FIELDS; {} turns them off)."""
+    labelled `fields` (None means DEFAULT_FIELDS; {} turns them off).
+    Anything inside a `never` term stays as it is."""
     fields = DEFAULT_FIELDS if fields is None else fields
     spans = (
         cut_at_labels(text, detect_pii(text), label_ranges(text, fields))
@@ -246,7 +267,7 @@ def mask(
         + pattern_spans(text, patterns or {})
         + field_spans(text, fields)
     )
-    return mask_spans(text, spans, mapping)
+    return mask_spans(text, spans, mapping, never)
 
 
 # What a placeholder looks like: <PERSON_1>, <EMAIL_ADDRESS_12>.

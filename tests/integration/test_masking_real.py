@@ -54,3 +54,15 @@ def test_mask_labelled_fields_can_be_turned_off():
     masked, _ = mask(CV_FORM, fields={})
 
     assert "<ADDRESS_" not in masked and "12/03/1990" in masked
+
+
+def test_mask_never_list_end_to_end():
+    text = "Never Split the Difference was written by Chris Voss. Jane Doe from Lisbon recommended it."
+
+    assert "Chris Voss" not in mask(text)[0]  # Presidio does flag the author
+
+    masked, mapping = mask(text, never=["Chris Voss"])
+
+    assert "Chris Voss" in masked
+    assert "Jane Doe" not in masked and "Lisbon" not in masked
+    assert "Chris Voss" not in mapping.values()

@@ -444,3 +444,61 @@ def test_cut_then_mask_keeps_label_and_real_name():
 
     assert masked == "<PERSON_1>\nAddress: <ADDRESS_1>\n<PERSON_1> signed."
     assert mapping["<PERSON_1>"] == "Jane Doe"
+
+
+# --- never-mask list (drop_never, mask_spans(never=)) ---
+
+from mcp_rag.privacy.masking import drop_never  # noqa: E402
+
+BOOK = "Never Split the Difference by Chris Voss. Jane Doe liked it."
+BOOK_SPANS = [span(BOOK, "Chris Voss", "PERSON"), span(BOOK, "Jane Doe", "PERSON")]
+
+
+def test_never_term_stays_readable_others_masked():
+    masked, mapping = mask_spans(BOOK, BOOK_SPANS, never=["Chris Voss"])
+
+    assert masked == "Never Split the Difference by Chris Voss. <PERSON_1> liked it."
+    assert mapping == {"<PERSON_1>": "Jane Doe"}
+
+
+def test_never_is_case_insensitive_and_spans_line_breaks():
+    text = "by Chris\nVoss today"
+
+    assert drop_never(text, [span(text, "Chris\nVoss", "PERSON")], ["chris voss"]) == []
+
+
+def test_part_of_a_never_term_is_kept_but_lone_repeat_is_masked():
+    text = "Chris Voss wrote it. Voss agreed."
+    lone = span(text, "Voss", "PERSON", nth=1)
+
+    masked, _ = mask_spans(text, [lone], never=["Chris Voss"])
+
+    # add_repeats finds "Voss" inside "Chris Voss" too; never removes only that one
+    assert masked == "Chris Voss wrote it. <PERSON_1> agreed."
+
+
+def test_span_bigger_than_never_term_stays_masked():
+    text = "Chris Voss Jr called."
+    bigger = span(text, "Chris Voss Jr", "PERSON")
+
+    assert drop_never(text, [bigger], ["Chris Voss"]) == [bigger]
+
+
+def test_never_beats_an_always_mask_term():
+    text = "Acme Corp and Acme Labs."
+    spans = term_spans(text, ["Acme Corp", "Acme Labs"])
+
+    masked, _ = mask_spans(text, spans, never=["Acme Labs"])
+
+    assert masked == "<CUSTOM_1> and Acme Labs."
+
+
+def test_never_value_from_earlier_mapping_is_not_masked():
+    masked, mapping = mask_spans("Chris Voss again.", [], {"<PERSON_1>": "Chris Voss"}, never=["Chris Voss"])
+
+    assert masked == "Chris Voss again."
+    assert mapping == {"<PERSON_1>": "Chris Voss"}
+
+
+def test_empty_never_list_changes_nothing():
+    assert drop_never(BOOK, BOOK_SPANS, []) == BOOK_SPANS
