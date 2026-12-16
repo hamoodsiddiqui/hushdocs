@@ -156,3 +156,57 @@ def test_parser_overwrite_defaults_off_and_can_be_set():
 def test_parser_search_has_no_overwrite():
     with pytest.raises(SystemExit):
         build_parser().parse_args(["search", "q?", "--overwrite"])
+
+
+# --- masked search (Presidio stubbed: only the user's terms) ---
+
+from mcp_rag.privacy import masking  # noqa: E402
+from mcp_rag.privacy.rules import MaskRules  # noqa: E402
+from mcp_rag.privacy.session import MaskSession  # noqa: E402
+from mcp_rag.search import mask_hits  # noqa: E402
+
+
+def test_mask_hits_masks_text_keeps_source_page_score(monkeypatch):
+    monkeypatch.setattr(masking, "detect_pii", lambda text: [])
+    session = MaskSession(MaskRules(terms=("Acme Corp",)))
+    original = hit("Acme Corp pays in 30 days.", 0.7)
+
+    (masked,) = mask_hits([original], session)
+
+    assert masked.node.get_content() == "<CUSTOM_1> pays in 30 days."
+    assert masked.node.metadata == {"source": "a.pdf", "page": 2} and masked.score == 0.7
+    assert original.node.get_content() == "Acme Corp pays in 30 days."  # not changed in place
+
+
+def test_search_masked_masks_question_and_hits(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(masking, "detect_pii", lambda text: [])
+    monkeypatch.setenv("HOME", str(tmp_path))
+    pdf = tmp_path / "deal.pdf"
+    make_pdf(pdf, ["Acme Corp signed the deal."])
+    store = str(tmp_path / "idx")
+    main(["index", str(pdf), "--store", store], embed_model=FAKE)
+    capsys.readouterr()
+
+    code = main(
+        ["search", "What did Acme Corp sign?", "--store", store, "--masked", "--mask", "Acme Corp", "--show-hidden"],
+        embed_model=FAKE,
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert out.startswith("Question as sent: What did <CUSTOM_1> sign?")
+    sent, hidden = out.split("=== What was hidden")
+    assert "deal.pdf p.1: <CUSTOM_1> signed the deal." in sent and "Acme" not in sent
+    assert "'Acme Corp'" in hidden
+
+
+def test_search_without_masked_prints_real_text(tmp_path, capsys):
+    pdf = tmp_path / "deal.pdf"
+    make_pdf(pdf, ["Acme Corp signed the deal."])
+    store = str(tmp_path / "idx")
+    main(["index", str(pdf), "--store", store], embed_model=FAKE)
+    capsys.readouterr()
+
+    main(["search", "deal", "--store", store], embed_model=FAKE)
+
+    assert "Acme Corp signed" in capsys.readouterr().out

@@ -95,6 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("question")
     search.add_argument("-k", type=int, default=3, help="number of results")
     search.add_argument("--full", action="store_true", help="print whole chunks")
+    search.add_argument(
+        "--masked", action="store_true", help="mask the question and hits, as an LLM would receive them"
+    )
+    search.add_argument(
+        "--show-hidden", action="store_true", help="with --masked: also list what was hidden (local only)"
+    )
+    add_mask_options(search)
 
     for p in (index, search):
         p.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
@@ -211,10 +218,33 @@ def run_search(args: argparse.Namespace, embed_model: BaseEmbedding | None = Non
         print(f"The index at {args.store} is empty. Run `index` on some PDFs first.")
         return 1
 
+    session = None
+    if args.masked:
+        session = mask_session(args)
+        print(f"Question as sent: {session.mask(args.question)}")
+        hits = mask_hits(hits, session)
+
     preview = None if args.full else 120
     for rank, hit in enumerate(hits, start=1):
         print(format_hit(rank, hit, preview))
+    if session is not None and args.show_hidden:
+        print("\n=== What was hidden (stays on this machine) ===")
+        print(mapping_table(session.mapping))
     return 0
+
+
+def mask_hits(hits: list[NodeWithScore], session: MaskSession) -> list[NodeWithScore]:
+    """Copies of `hits` whose text is masked with the shared `session`.
+
+    The search itself used the real question (embedding runs locally);
+    only what would be shown to an LLM is masked. Source and page stay
+    readable so answers can still cite "file.pdf p.3".
+    """
+    masked = []
+    for hit in hits:
+        node = TextNode(id_=hit.node.id_, text=session.mask(hit.node.get_content()), metadata=dict(hit.node.metadata))
+        masked.append(NodeWithScore(node=node, score=hit.score))
+    return masked
 
 
 def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None) -> int:
