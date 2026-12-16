@@ -53,6 +53,13 @@ the machine? Measured, not guessed. Rerun with:
 
 (Labels with at least 20 values. Measured 2026-12-16.)
 
+**Update, generic words (same day):** detectors also flagged words like
+"email", "address" and "she" on their own (GLiNER) and the label
+"Email:" as a person (spaCy), which garbled questions such as "What
+email does she use?". Those findings are now dropped (`NOT_PII` in
+`masking.py`). Re-measured: recall unchanged (0.809 / 0.941), precision
+0.545 → 0.548 (presidio) and 0.408 → 0.425 (presidio+gliner).
+
 ## What changed and why
 
 | setup | what it is |

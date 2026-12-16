@@ -520,3 +520,26 @@ def test_auto_detector_falls_back_without_gliner(monkeypatch):
     assert detector_for("auto") is None  # Presidio only
     monkeypatch.setattr(gliner_detector, "gliner_available", lambda: True)
     assert callable(detector_for("auto"))
+
+
+def test_generic_words_found_by_a_detector_are_not_masked():
+    from mcp_rag.privacy.masking import find_spans
+    from mcp_rag.privacy.pii import PiiSpan
+
+    def fake_detector(text):
+        def span(kind, word):
+            return PiiSpan(kind, text.index(word), text.index(word) + len(word), 0.8, word)
+
+        return [span("EMAIL_ADDRESS", "email"), span("PERSON", "she"), span("PERSON", "Jane Doe")]
+
+    spans = find_spans("What email does she or Jane Doe use?", detector=fake_detector)
+
+    assert [s.text for s in spans] == ["Jane Doe"]
+
+
+def test_users_own_terms_are_kept_even_if_generic():
+    from mcp_rag.privacy.masking import find_spans
+
+    spans = find_spans("Reset the password now.", terms=["password"], detector=lambda text: [])
+
+    assert [s.text for s in spans] == ["password"]

@@ -278,6 +278,22 @@ def final_spans(
     return resolve_overlaps(drop_never(text, add_repeats(text, spans, mapping or {}), list(never)))
 
 
+# Words detectors flag that are never personal data on their own: the
+# names of PII kinds ("What email does she use?": GLiNER tags "email" as
+# an email address) and pronouns ("she" as a person; spaCy tags the
+# label "Email:" as a person). Only detector findings are filtered: the
+# user's own terms, patterns and fields are kept as written.
+NOT_PII = frozenset(
+    """email e-mail mail phone telephone mobile number address name names first last surname
+    password pin iban swift account card date birth ssn passport id
+    i me my you your he him his she her hers they them their we us our it""".split()
+)
+
+
+def is_generic_word(span: PiiSpan) -> bool:
+    return span.text.strip(" .,:;").lower() in NOT_PII
+
+
 def find_spans(
     text: str,
     terms: list[str] = (),
@@ -289,7 +305,7 @@ def find_spans(
     findings (default: Presidio's detect_pii) cut at field labels, plus the
     user's terms, patterns and labelled fields (None = DEFAULT_FIELDS)."""
     fields = DEFAULT_FIELDS if fields is None else fields
-    found = (detector or detect_pii)(text)
+    found = [sp for sp in (detector or detect_pii)(text) if not is_generic_word(sp)]
     return (
         cut_at_labels(text, found, label_ranges(text, fields))
         + term_spans(text, list(terms))
