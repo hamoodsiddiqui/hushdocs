@@ -14,59 +14,24 @@ from pathlib import Path
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.schema import NodeWithScore, TextNode
 
-from mcp_rag.embeddings.embedder import embed_chunks, get_embed_model
-from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
-from mcp_rag.ingestion.documents import pages_to_documents
+from mcp_rag.embeddings.embedder import get_embed_model
+from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and tests)
+    already_indexed,
+    default_overlap,
+    duplicate_names,
+    index_files,
+    index_pdfs,
+)
+from mcp_rag.ingestion.chunking import CHUNK_SIZE
 from mcp_rag.ingestion.pdf_loader import load_pdf
 from mcp_rag.privacy.review import review
 from mcp_rag.privacy.rules import load_rules
 from mcp_rag.privacy.session import MaskSession, mapping_table
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
-    add_chunks,
-    delete_source,
     open_store,
     query_store,
-    source_exists,
 )
-
-
-def index_pdfs(
-    paths: list[str | Path],
-    embed_model: BaseEmbedding,
-    chunk_size: int = CHUNK_SIZE,
-    chunk_overlap: int = CHUNK_OVERLAP,
-) -> list[TextNode]:
-    """Load, chunk and embed every PDF; return all chunks with vectors."""
-    pages = [page for path in paths for page in load_pdf(path)]
-    chunks = chunk_documents(pages_to_documents(pages), chunk_size, chunk_overlap)
-    return embed_chunks(chunks, embed_model)
-
-
-def duplicate_names(paths: list[str | Path]) -> list[str]:
-    """File names given more than once in one command (e.g. a/x.pdf b/x.pdf).
-
-    Chunk IDs use only the file name, so the second would silently
-    overwrite the first.
-    """
-    names = [Path(p).name for p in paths]
-    return sorted({n for n in names if names.count(n) > 1})
-
-
-def already_indexed(store_path: str | Path, paths: list[str | Path]) -> list[str]:
-    """File names from `paths` that already have chunks in the index.
-
-    A missing index folder means nothing is indexed; it is not created.
-    """
-    if not Path(store_path).exists():
-        return []
-    with open_store(store_path) as store:
-        return sorted({Path(p).name for p in paths if source_exists(store, Path(p).name)})
-
-
-def default_overlap(chunk_size: int) -> int:
-    """200 tokens, but never more than 20% of the chunk (must stay < size)."""
-    return min(CHUNK_OVERLAP, chunk_size // 5)
 
 
 def format_hit(rank: int, hit: NodeWithScore, preview_chars: int | None = 120) -> str:
@@ -174,58 +139,38 @@ def run_mask(args: argparse.Namespace) -> int:
 
 
 def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:
-    """Embed the PDFs and save them to the store.
+    """Embed the PDFs and save them to the store (see `index_files`).
 
     Same-name policy: a file name already in the index is refused unless
-    --overwrite is given; then its old chunks are deleted before the new
-    ones are added (no stale chunks). Exit code 1 on refusal or no text.
+    --overwrite is given. Exit code 1 on refusal or no text.
     """
-    # Before the slow model load, so mistakes are reported instantly.
-    for pdf in args.pdfs:
-        if not Path(pdf).is_file():
-            raise FileNotFoundError(f"PDF not found: {pdf}")
-
-    dupes = duplicate_names(args.pdfs)
-    if dupes:
-        print(f"Same file name given twice: {', '.join(dupes)}. Rename one and run again.")
+    report = index_files(
+        args.pdfs,
+        args.store,
+        lambda: embed_model or get_embed_model(),
+        args.chunk_size,
+        args.chunk_overlap,
+        args.overwrite,
+    )
+    if report.duplicates:
+        print(f"Same file name given twice: {', '.join(report.duplicates)}. Rename one and run again.")
         return 1
-
-    clashes = already_indexed(args.store, args.pdfs)
-    if clashes and not args.overwrite:
+    if report.refused:
         print(
-            f"Already indexed: {', '.join(clashes)}. "
+            f"Already indexed: {', '.join(report.refused)}. "
             "Rename the file, or run again with --overwrite to replace it."
         )
         return 1
-
-    overlap = args.chunk_overlap
-    if overlap is None:
-        overlap = default_overlap(args.chunk_size)
-
-    model = embed_model or get_embed_model()
-    chunks = index_pdfs(args.pdfs, model, args.chunk_size, overlap)
-    if not chunks:
+    if not report.indexed:
         print("No extractable text found (scanned PDF? OCR comes in v0.7).")
         return 1
-
-    # Only files that produced chunks may replace their old version: a
-    # file with no text now must not wipe what was indexed before.
-    with_text = {c.metadata["source"] for c in chunks}
-    replaced = [name for name in clashes if name in with_text]
-    no_text = sorted({Path(p).name for p in args.pdfs} - with_text)
-    if no_text:
-        print(f"No extractable text, skipped: {', '.join(no_text)}.")
-    kept = [name for name in clashes if name not in with_text]
-    if kept:
-        print(f"Kept the old indexed version of: {', '.join(kept)}.")
-
-    # Delete only now, after embedding worked: a failure above keeps the old version.
-    with open_store(args.store) as store:
-        removed = sum(delete_source(store, name) for name in replaced)
-        written = add_chunks(store, chunks)
-    if replaced:
-        print(f"Replaced {', '.join(replaced)} (removed {removed} old chunks).")
-    print(f"Indexed {written} chunks from {len(with_text)} file(s) into {args.store}")
+    if report.no_text:
+        print(f"No extractable text, skipped: {', '.join(report.no_text)}.")
+    if report.kept_old:
+        print(f"Kept the old indexed version of: {', '.join(report.kept_old)}.")
+    if report.replaced:
+        print(f"Replaced {', '.join(report.replaced)} (removed {report.removed} old chunks).")
+    print(f"Indexed {report.written} chunks from {len(report.indexed)} file(s) into {args.store}")
     return 0
 
 

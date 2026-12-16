@@ -140,3 +140,28 @@ def query_store(
         return []
     result = store.query(VectorStoreQuery(query_embedding=query_embedding, similarity_top_k=k))
     return [NodeWithScore(node=n, score=s) for n, s in zip(result.nodes, result.similarities)]
+
+
+def list_sources(store: QdrantVectorStore) -> list[dict]:
+    """Every indexed file: {"source", "chunks", "pages"}, sorted by name.
+
+    Reads only the payload (no vectors, no text), page by page with
+    Qdrant's scroll, so it stays cheap on big indexes.
+    """
+    if not store.client.collection_exists(store.collection_name):
+        return []
+    stats: dict[str, dict] = {}
+    offset = None
+    while True:
+        points, offset = store.client.scroll(
+            store.collection_name, limit=256, offset=offset, with_payload=["source", "page"], with_vectors=False
+        )
+        for point in points:
+            source = point.payload.get("source", "?")
+            entry = stats.setdefault(source, {"source": source, "chunks": 0, "pages": set()})
+            entry["chunks"] += 1
+            if point.payload.get("page") is not None:
+                entry["pages"].add(point.payload["page"])
+        if offset is None:
+            break
+    return [{**e, "pages": sorted(e["pages"])} for _, e in sorted(stats.items())]

@@ -188,3 +188,27 @@ def test_upsert_alone_leaves_stale_chunks_delete_first_does_not(tmp_path):
         delete_source(store, "a.pdf")
         add_chunks(store, shorter)
         assert count(store) == 1
+
+
+# --- list_sources ---
+
+from mcp_rag.retrieval.vector_store import list_sources  # noqa: E402
+
+
+def test_list_sources_counts_chunks_and_pages_per_file(tmp_path):
+    other = Document(id_="b.pdf#page=7", text="Other file.", metadata={"source": "b.pdf", "page": 7})
+    (b_chunk,) = chunk_documents([other])
+    b_chunk.embedding = [0.0, 0.0, 1.0]
+    with open_store(tmp_path) as store:
+        add_chunks(store, make_chunks() + [b_chunk])
+        listed = list_sources(store)
+
+    assert listed == [
+        {"source": "a.pdf", "chunks": 3, "pages": [1, 2, 3]},
+        {"source": "b.pdf", "chunks": 1, "pages": [7]},
+    ]
+
+
+def test_list_sources_on_empty_store(tmp_path):
+    with open_store(tmp_path) as store:
+        assert list_sources(store) == []

@@ -1,0 +1,119 @@
+"""Index PDFs into the store: the shared logic behind the CLI and MCP (v0.4).
+
+Returns an `IndexReport` instead of printing, so the CLI can print it and
+the MCP server can return it as structured data.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from llama_index.core.base.embeddings.base import BaseEmbedding
+from llama_index.core.schema import TextNode
+
+from mcp_rag.embeddings.embedder import embed_chunks
+from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
+from mcp_rag.ingestion.documents import pages_to_documents
+from mcp_rag.ingestion.pdf_loader import load_pdf
+from mcp_rag.retrieval.vector_store import add_chunks, delete_source, open_store, source_exists
+
+
+@dataclass
+class IndexReport:
+    """What happened, per file name. Empty lists mean "none"."""
+
+    duplicates: list[str] = field(default_factory=list)  # same name twice in one call
+    refused: list[str] = field(default_factory=list)  # already indexed, no overwrite
+    indexed: list[str] = field(default_factory=list)  # files that produced chunks
+    replaced: list[str] = field(default_factory=list)  # old version deleted
+    kept_old: list[str] = field(default_factory=list)  # new version had no text
+    no_text: list[str] = field(default_factory=list)
+    written: int = 0  # chunks written
+    removed: int = 0  # old chunks deleted
+
+    @property
+    def ok(self) -> bool:
+        return not self.duplicates and not self.refused and bool(self.indexed)
+
+
+def default_overlap(chunk_size: int) -> int:
+    """200 tokens, but never more than 20% of the chunk (must stay < size)."""
+    return min(CHUNK_OVERLAP, chunk_size // 5)
+
+
+def index_pdfs(
+    paths: list[str | Path],
+    embed_model: BaseEmbedding,
+    chunk_size: int = CHUNK_SIZE,
+    chunk_overlap: int = CHUNK_OVERLAP,
+) -> list[TextNode]:
+    """Load, chunk and embed every PDF; return all chunks with vectors."""
+    pages = [page for path in paths for page in load_pdf(path)]
+    chunks = chunk_documents(pages_to_documents(pages), chunk_size, chunk_overlap)
+    return embed_chunks(chunks, embed_model)
+
+
+def duplicate_names(paths: list[str | Path]) -> list[str]:
+    """File names given more than once in one command (e.g. a/x.pdf b/x.pdf).
+
+    Chunk IDs use only the file name, so the second would silently
+    overwrite the first.
+    """
+    names = [Path(p).name for p in paths]
+    return sorted({n for n in names if names.count(n) > 1})
+
+
+def already_indexed(store_path: str | Path, paths: list[str | Path]) -> list[str]:
+    """File names from `paths` that already have chunks in the index.
+
+    A missing index folder means nothing is indexed; it is not created.
+    """
+    if not Path(store_path).exists():
+        return []
+    with open_store(store_path) as store:
+        return sorted({Path(p).name for p in paths if source_exists(store, Path(p).name)})
+
+
+def index_files(
+    paths: list[str | Path],
+    store_path: str | Path,
+    get_model: Callable[[], BaseEmbedding],
+    chunk_size: int = CHUNK_SIZE,
+    chunk_overlap: int | None = None,
+    overwrite: bool = False,
+) -> IndexReport:
+    """Embed `paths` and save them, following the same-name policy.
+
+    - Missing files raise FileNotFoundError before the slow model load.
+    - A name given twice, or already indexed without `overwrite`, stops
+      everything (nothing is written).
+    - With `overwrite`, a file's old chunks are deleted only after the new
+      version was embedded, and only if the new version has text.
+    `get_model` is called only when embedding is really needed.
+    """
+    for path in paths:
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"PDF not found: {path}")
+
+    report = IndexReport(duplicates=duplicate_names(paths))
+    if report.duplicates:
+        return report
+    clashes = already_indexed(store_path, paths)
+    if clashes and not overwrite:
+        report.refused = clashes
+        return report
+
+    overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
+    chunks = index_pdfs(paths, get_model(), chunk_size, overlap)
+    with_text = {c.metadata["source"] for c in chunks}
+    report.indexed = sorted(with_text)
+    report.no_text = sorted({Path(p).name for p in paths} - with_text)
+    report.replaced = [name for name in clashes if name in with_text]
+    report.kept_old = [name for name in clashes if name not in with_text]
+    if not chunks:
+        return report
+
+    with open_store(store_path) as store:
+        report.removed = sum(delete_source(store, name) for name in report.replaced)
+        report.written = add_chunks(store, chunks)
+    return report
