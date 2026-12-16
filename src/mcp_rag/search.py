@@ -9,6 +9,7 @@ store, so PDFs are not re-read on every question.
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 from llama_index.core.base.embeddings.base import BaseEmbedding
@@ -26,7 +27,9 @@ from mcp_rag.ingestion.chunking import CHUNK_SIZE
 from mcp_rag.ingestion.pdf_loader import load_pdf
 from mcp_rag.privacy.review import review
 from mcp_rag.privacy.rules import load_rules
+from mcp_rag.privacy.masking import restore
 from mcp_rag.privacy.session import MaskSession, mapping_table
+from mcp_rag.privacy.store import forget, load_mapping
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
     open_store,
@@ -78,7 +81,33 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--pdf", type=Path, help="mask the text of this PDF instead")
     preview.add_argument("--page", type=int, help="only this page of --pdf (1-based)")
     add_mask_options(preview)
+
+    back = sub.add_parser("restore", help="put real values back into a masked answer (MCP sessions)")
+    back.add_argument("text", nargs="?", help="masked text (default: read from stdin)")
+    back.add_argument("--session", help="session id (default: the most recent one)")
+
+    drop = sub.add_parser("forget", help="delete saved MCP session mappings")
+    drop.add_argument("--session", help="only this session (default: all)")
     return parser
+
+
+def run_restore(args: argparse.Namespace) -> int:
+    """Restore placeholders with a saved MCP session mapping, locally."""
+    try:
+        session_id, mapping = load_mapping(args.session)
+    except LookupError as err:
+        print(err)
+        return 1
+    text = args.text if args.text is not None else sys.stdin.read()
+    print(restore(text, mapping))
+    print(f"(restored with session {session_id})", file=sys.stderr)
+    return 0
+
+
+def run_forget(args: argparse.Namespace) -> int:
+    removed = forget(args.session)
+    print(f"Deleted {removed} saved session mapping(s).")
+    return 0
 
 
 def add_mask_options(p: argparse.ArgumentParser) -> None:
@@ -232,6 +261,10 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
         return run_index(args, embed_model)
     if args.command == "mask":
         return run_mask(args)
+    if args.command == "restore":
+        return run_restore(args)
+    if args.command == "forget":
+        return run_forget(args)
     return run_search(args, embed_model)
 
 
