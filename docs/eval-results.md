@@ -121,6 +121,35 @@ Peak RAM 5.6 GB, peak GPU 2.4 GB (embedder + bge reranker).
 - 512 sends half as much text per passage to the agent as 1024: less
   data leaves the machine for the same quality.
 
+## v0.7: tables and text layout
+
+2026-12-16, `mcp-rag eval --layouts plain,tables,markdown`. The corpus
+gained two price lists with ruled tables (same plans and columns,
+different vendors and numbers) and 10 table questions: 8 documents, 53
+questions.
+
+| layout | recall@1 | recall@3 | MRR | index s (corpus) | table rows kept together |
+|---|---|---|---|---|---|
+| plain (`get_text`) | 0.925 | 0.962 | 0.953 | 0.7 | 0/29 (0%) |
+| **tables** (table finder + Markdown rows) | **0.925** | 0.962 | **0.953** | 2.3 | **29/29 (100%)** |
+| markdown (pymupdf4llm) | 0.906 | 0.962 | 0.940 | 9.4 | 18/29 (62%) |
+
+**Reading it:**
+- Search can't tell them apart: a table's words are on the page either
+  way, so the right page is found. The difference is what the agent
+  *reads*: with plain text, "Team", "19 EUR" and "500 GB" land on
+  separate lines (0 of 29 rows intact), so "what does the Team plan
+  cost?" invites a wrong row. "Row kept" = all cells, in order, on one line.
+- pymupdf4llm loses some rows, is 4x slower, and prints to stdout
+  (which would break the MCP stdio protocol): rejected.
+- Cost of `tables`: a grid pre-check skips the table finder on pages
+  without ruling lines: 4.6 ms/page on a 300-page book (93 ms without
+  the check).
+- Also fixed: ligatures are expanded ("ﬁ" → "fi"), so "office" and
+  "profit" match in keyword search.
+
+**Decision:** `tables` is the default layout.
+
 ## v0.7: scanned documents (OCR)
 
 2026-12-16, `mcp-rag eval --scanned --ocr off,rapidocr,qwen3-vl-2b`.

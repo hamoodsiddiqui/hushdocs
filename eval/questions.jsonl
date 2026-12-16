@@ -41,3 +41,13 @@
 {"id": "rt-02", "question": "What does a blinking red light on the Atlas mean?", "source": "atlas_router_faq.pdf", "page": 1, "answer": "firmware update failed"}
 {"id": "rt-03", "question": "Is AR7-4.2.1 the current firmware?", "source": "atlas_router_faq.pdf", "page": 2, "answer": "AR7-4.2.1"}
 {"id": "rt-04", "question": "How long is the warranty on the Atlas R7?", "source": "atlas_router_faq.pdf", "page": 3, "answer": "three-year limited warranty"}
+{"id": "pl-01", "question": "How much does the Bluepeak Team plan cost per user per month?", "source": "bluepeak_price_list.pdf", "page": 1, "answer": "19 EUR"}
+{"id": "pl-02", "question": "What storage does each user get on Cobalt's Business plan?", "source": "cobalt_price_list.pdf", "page": 1, "answer": "3 TB"}
+{"id": "pl-03", "question": "How fast does Bluepeak respond to Enterprise support requests?", "source": "bluepeak_price_list.pdf", "page": 1, "answer": "1 hour"}
+{"id": "pl-04", "question": "Which support channel comes with the Cobalt Starter plan?", "source": "cobalt_price_list.pdf", "page": 1, "answer": "Community forum"}
+{"id": "pl-05", "question": "What does single sign-on cost at Bluepeak?", "source": "bluepeak_price_list.pdf", "page": 2, "answer": "3 EUR"}
+{"id": "pl-06", "question": "What volume discount does Cobalt give for 200 users?", "source": "cobalt_price_list.pdf", "page": 2, "answer": "10 percent"}
+{"id": "pl-07", "question": "How much is 7-year audit log retention with Cobalt?", "source": "cobalt_price_list.pdf", "page": 2, "answer": "9 EUR"}
+{"id": "pl-08", "question": "What discount does Bluepeak give a company with 300 users?", "source": "bluepeak_price_list.pdf", "page": 2, "answer": "15 percent"}
+{"id": "pl-09", "question": "How much extra does monthly billing cost at Cobalt?", "source": "cobalt_price_list.pdf", "page": 1, "answer": "adds 10 percent"}
+{"id": "pl-10", "question": "Where can Bluepeak keep data for residency requirements?", "source": "bluepeak_price_list.pdf", "page": 2, "answer": "Frankfurt"}

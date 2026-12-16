@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pymupdf
 
+from mcp_rag.ingestion.tables import DEFAULT_LAYOUT, page_text
+
 # Limits against accidental (or hostile) huge files. Override with
 # MCP_RAG_MAX_PDF_MB / MCP_RAG_MAX_PAGES.
 DEFAULT_MAX_MB = 200
@@ -29,10 +31,12 @@ def limits() -> tuple[int, int]:
     )
 
 
-def load_pdf(path: str | Path) -> list[dict]:
+def load_pdf(path: str | Path, layout: str = DEFAULT_LAYOUT) -> list[dict]:
     """Return one dict per page: {"source", "page", "text"}.
 
     `page` is 1-based (what a human sees in a PDF viewer).
+    `layout`: how text is read (see ingestion/tables.py); by default
+    tables come out as Markdown tables and ligatures are expanded.
     Pages with no extractable text (e.g. scanned images) get text == "".
     Raises FileNotFoundError for a missing file and PdfError for a file
     that isn't a readable, unlocked PDF within the size limits.
@@ -58,7 +62,7 @@ def load_pdf(path: str | Path) -> list[dict]:
             raise PdfError(f"{path.name} is password-protected. Save an unlocked copy and index that.")
         if doc.page_count > max_pages:
             raise PdfError(f"{path.name} has {doc.page_count} pages, over the {max_pages} page limit (MCP_RAG_MAX_PAGES).")
-        return [{"source": path.name, "page": index + 1, "text": page.get_text()} for index, page in enumerate(doc)]
+        return [{"source": path.name, "page": index + 1, "text": page_text(page, layout)} for index, page in enumerate(doc)]
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import PdfError, load_pdf
 from mcp_rag.ingestion.ocr import apply_ocr, make_ocr, ocr_candidates, ocr_pages
 from mcp_rag.ingestion.quality import check_pages, needs_ocr, repeated_lines
+from mcp_rag.ingestion.tables import DEFAULT_LAYOUT
 from mcp_rag.retrieval.sparse import make_sparse
 from mcp_rag.retrieval.vector_store import (
     INDEX_CONFIG,
@@ -146,6 +147,7 @@ def index_files(
     overwrite: bool = False,
     sparse: str | None = DEFAULT_SPARSE,
     ocr: str | None = DEFAULT_OCR,
+    layout: str = DEFAULT_LAYOUT,
 ) -> IndexReport:
     """Embed `paths` and save them, following the same-name policy.
 
@@ -183,7 +185,7 @@ def index_files(
     engine = None
     for path in paths:
         try:
-            loaded = load_pdf(path)
+            loaded = load_pdf(path, layout)
         except PdfError as err:  # one bad file doesn't stop the others
             report.failed[Path(path).name] = str(err)
             log.warning("skipped %s: %s", Path(path).name, err)

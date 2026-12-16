@@ -129,6 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--chunk-sizes", default=str(CHUNK_SIZE), help="comma-separated, e.g. 128,256,512,1024")
     ev.add_argument("--sparse", default="bm25", help="comma-separated: none (dense), bge-m3, bm25")
     ev.add_argument("--scanned", action="store_true", help="evaluate image-only (scanned) copies of the PDFs")
+    ev.add_argument("--layouts", default="tables", help="comma-separated text extractors: plain, tables, markdown")
     ev.add_argument("--ocr", default="off", help=f"comma-separated OCR engines: off, {', '.join(OCR_ENGINES)}")
     ev.add_argument("--alphas", default="0.5", help="hybrid fusion weights of the dense side, e.g. 0.3,0.5,0.7")
     ev.add_argument("--rerankers", default="none", help="comma-separated: none, minilm, bge-v2-m3")
@@ -182,15 +183,26 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
                 for alpha in [float(a) for a in args.alphas.split(",")] if sparse else [0.5]:
                     for reranker in rerankers:
                         for engine in engines:
-                            runs.append(
-                                run_setting(
-                                    pdfs, questions, model, size, k=args.k, sparse=sparse,
-                                    alpha=alpha, reranker=reranker, ocr=engine,
+                            for layout in [x.strip() for x in args.layouts.split(",") if x.strip()]:
+                                runs.append(
+                                    run_setting(
+                                        pdfs, questions, model, size, k=args.k, sparse=sparse,
+                                        alpha=alpha, reranker=reranker, ocr=engine, layout=layout,
+                                    )
                                 )
-                            )
     rows = [row for row, _ in runs]
     print(f"{len(questions)} questions, {len(pdfs)} documents, k={args.k}\n")
     print(markdown_table(rows))
+    layouts = [x.strip() for x in args.layouts.split(",") if x.strip()]
+    if len(layouts) > 1 and not args.pdfs and not args.scanned:
+        from mcp_rag.evaluation.layout import row_integrity
+
+        with tempfile.TemporaryDirectory(prefix="mcp-rag-corpus-") as tmp:
+            build_corpus(args.corpus, tmp)
+            print("\n| layout | table rows kept together |\n|---|---|")
+            for layout in layouts:
+                kept, total = row_integrity(args.corpus, tmp, layout)
+                print(f"| {layout} | {kept}/{total} ({kept / max(total, 1):.0%}) |")
     if ocr_rows:
         print("\n| OCR engine | pages | CER (mean) | CER (worst page) | s / page |\n|---|---|---|---|---|")
         for r in ocr_rows:

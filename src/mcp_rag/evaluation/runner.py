@@ -16,6 +16,7 @@ from llama_index.core.base.embeddings.base import BaseEmbedding
 
 from mcp_rag.evaluation.retrieval import EvalResult, Question, evaluate
 from mcp_rag.indexing import default_overlap, index_files
+from mcp_rag.ingestion.tables import DEFAULT_LAYOUT
 from mcp_rag.retrieval.pipeline import search_index
 from mcp_rag.retrieval.rerank import Reranker
 from mcp_rag.retrieval.sparse import make_sparse
@@ -49,12 +50,13 @@ def run_setting(
     alpha: float = DEFAULT_ALPHA,
     reranker: Reranker | None = None,
     ocr: str | None = "off",
+    layout: str = DEFAULT_LAYOUT,
 ) -> tuple[Row, EvalResult]:
     overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
     with tempfile.TemporaryDirectory(prefix="mcp-rag-eval-") as tmp:
         store_path = Path(tmp) / "qdrant"
         start = time.perf_counter()
-        report = index_files(pdfs, store_path, lambda: model, chunk_size, overlap, sparse=sparse, ocr=ocr)
+        report = index_files(pdfs, store_path, lambda: model, chunk_size, overlap, sparse=sparse, ocr=ocr, layout=layout)
         index_seconds = time.perf_counter() - start
 
         encoder = make_sparse(sparse, model)
@@ -70,6 +72,8 @@ def run_setting(
         mode += f" + rerank {reranker.name}"
     if ocr not in (None, "off"):
         mode += f" + OCR {ocr}"
+    if layout != DEFAULT_LAYOUT:
+        mode += f" + layout {layout}"
     row = Row(
         setting=f"{mode}, chunk {chunk_size}/{overlap}",
         chunk_size=chunk_size,
