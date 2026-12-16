@@ -298,6 +298,31 @@ def find_spans(
     )
 
 
+DETECTORS = ("auto", "presidio", "presidio+gliner")
+
+
+def detector_for(name: str | None):
+    """text -> PiiSpans for a detector name; None (or "presidio") = detect_pii.
+
+    - "presidio+gliner": adds the GLiNER model (personal-value recall 0.81
+      -> 0.94 on held-out data, docs/pii-results.md); fails clearly if
+      GLiNER isn't installed.
+    - "auto" (the default in mask.toml): presidio+gliner when GLiNER and
+      its model are available, else presidio with a warning.
+    """
+    if name == "auto":
+        from mcp_rag.privacy.gliner_detector import gliner_available
+
+        name = "presidio+gliner" if gliner_available() else "presidio"
+    if name in (None, "presidio"):
+        return None  # find_spans' default: detect_pii
+    if name == "presidio+gliner":
+        from mcp_rag.privacy.gliner_detector import detect_gliner
+
+        return lambda text: detect_pii(text) + detect_gliner(text)
+    raise ValueError(f"unknown PII detector {name!r} (choose {', '.join(DETECTORS)})")
+
+
 def mask(
     text: str,
     mapping: Mapping | None = None,
@@ -305,12 +330,15 @@ def mask(
     patterns: dict[str, str] | None = None,
     fields: dict[str, str] | None = None,
     never: list[str] = (),
+    detector: str | None = None,
 ) -> tuple[str, Mapping]:
     """Detect PII in `text` (default entity kinds) and mask it, together
     with the user's always-mask `terms`, named regex `patterns` and
     labelled `fields` (None means DEFAULT_FIELDS; {} turns them off).
-    Anything inside a `never` term stays as it is."""
-    return mask_spans(text, find_spans(text, terms, patterns, fields), mapping, never)
+    Anything inside a `never` term stays as it is. `detector` picks the
+    PII model(s) by name (see DETECTORS)."""
+    spans = find_spans(text, terms, patterns, fields, detector=detector_for(detector))
+    return mask_spans(text, spans, mapping, never)
 
 
 # What a placeholder looks like: <PERSON_1>, <EMAIL_ADDRESS_12>.

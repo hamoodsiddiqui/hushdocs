@@ -146,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     evp = sub.add_parser("eval-pii", help="measure PII masking on a public labelled dataset (downloads it once)")
     evp.add_argument("--docs", type=int, default=500, help="number of documents")
     evp.add_argument("--skip", type=int, default=500, help="skip the first N (used for tuning)")
-    evp.add_argument("--detectors", default="v0.3,presidio", help="comma-separated: v0.3, presidio")
+    evp.add_argument("--detectors", default="v0.3,presidio", help="comma-separated: v0.3, presidio, gliner, presidio+gliner")
 
 
     serve = sub.add_parser("serve", help="run the MCP server over stdio (for Claude Code, Cursor, ...)")

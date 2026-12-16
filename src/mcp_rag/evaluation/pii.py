@@ -161,7 +161,7 @@ def markdown_report(scores: list[PiiScore], min_count: int = 20) -> str:
 # The v0.3 setup, kept to measure against: its entity list and its four labels.
 V03_ENTITIES = ("PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "LOCATION", "NRP", "CREDIT_CARD", "IBAN_CODE", "IP_ADDRESS", "URL")
 V03_FIELDS = {"Address": "ADDRESS", "Date of birth": "DATE_OF_BIRTH", "DOB": "DATE_OF_BIRTH", "Born": "DATE_OF_BIRTH"}
-DETECTORS = ["v0.3", "presidio"]
+DETECTORS = ["v0.3", "presidio", "gliner", "presidio+gliner"]
 
 
 def detector(name: str) -> Callable[[str], list[tuple[int, int]]]:
@@ -173,6 +173,11 @@ def detector(name: str) -> Callable[[str], list[tuple[int, int]]]:
         found, fields = (lambda t: detect_pii(t, entities=V03_ENTITIES)), V03_FIELDS
     elif name == "presidio":
         found, fields = detect_pii, None
+    elif name in ("gliner", "presidio+gliner"):
+        from mcp_rag.privacy.gliner_detector import detect_gliner
+
+        found = detect_gliner if name == "gliner" else (lambda t: detect_pii(t) + detect_gliner(t))
+        fields = None
     else:
         raise ValueError(f"unknown detector {name!r} (choose {', '.join(DETECTORS)})")
     return lambda text: [(sp.start, sp.end) for sp in final_spans(text, find_spans(text, fields=fields, detector=found))]

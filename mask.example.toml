@@ -13,6 +13,11 @@ keep_terms = ["Chris Voss"]
 # number:", "Account number:", "IBAN:", "PIN:", "Password:", ...
 use_default_fields = true
 
+# Which PII detector to use. "auto" (default): Presidio + GLiNER when
+# GLiNER is installed (pip install --no-deps gliner sentencepiece), else
+# Presidio alone, with a warning. "presidio+gliner" insists on GLiNER;
+# "presidio" is faster but misses more. Numbers: docs/pii-results.md.
+detector = "auto"
 
 # Your own ID formats. The name becomes the placeholder: <EMPLOYEE_ID_1>.
 [patterns]

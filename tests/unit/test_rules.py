@@ -103,7 +103,7 @@ def test_as_kwargs_feeds_mask_spans_pipeline():
     masked, _ = mask_spans(text, term_spans(text, kw["terms"]), never=kw["never"])
 
     assert masked == "Acme Corp"
-    assert set(kw) == {"terms", "never", "patterns", "fields"}
+    assert set(kw) == {"terms", "never", "patterns", "fields", "detector"}
 
 
 def test_example_file_in_repo_is_valid():
@@ -113,3 +113,10 @@ def test_example_file_in_repo_is_valid():
     rules = load_rules(example)
 
     assert "Acme Corp" in rules.terms and "EMPLOYEE_ID" in rules.patterns
+
+
+def test_detector_setting(tmp_path):
+    assert load_rules(write(tmp_path, 'detector = "presidio+gliner"\n')).detector == "presidio+gliner"
+    assert load_rules(write(tmp_path, "")).detector == "auto"
+    with pytest.raises(ValueError, match="detector must be one of"):
+        load_rules(write(tmp_path, 'detector = "regex"\n'))

@@ -7,7 +7,8 @@ prompt or an MCP tool call.
     # ~/.config/mcp-rag/mask.toml   (or the file named by MCP_RAG_MASK_CONFIG)
     mask_terms = ["Acme Corp", "Project Falcon"]
     keep_terms = ["Chris Voss"]          # never masked (false positives)
-    use_default_fields = true            # Address:, Date of birth:, DOB:, Born:
+    use_default_fields = true            # Address:, Date of birth:, Last name:, Phone:, ...
+    detector = "auto"                    # presidio+gliner if installed, else presidio
 
     [patterns]                           # NAME = regex  ->  <NAME_1>
     EMPLOYEE_ID = 'EMP-\\d{6}'
@@ -21,12 +22,12 @@ import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from mcp_rag.privacy.masking import DEFAULT_FIELDS, field_spans, pattern_spans
+from mcp_rag.privacy.masking import DEFAULT_FIELDS, DETECTORS, field_spans, pattern_spans
 
 ENV_VAR = "MCP_RAG_MASK_CONFIG"
 DEFAULT_PATH = Path("~/.config/mcp-rag/mask.toml")
 
-_KEYS = {"mask_terms", "keep_terms", "use_default_fields", "patterns", "fields"}
+_KEYS = {"mask_terms", "keep_terms", "use_default_fields", "patterns", "fields", "detector"}
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class MaskRules:
     never: tuple[str, ...] = ()
     patterns: dict[str, str] = field(default_factory=dict)
     fields: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_FIELDS))
+    detector: str = "auto"
 
     def with_extras(self, mask: list[str] = (), keep: list[str] = ()) -> "MaskRules":
         """A copy with per-question extras (CLI --mask / --keep, MCP keep)."""
@@ -49,6 +51,7 @@ class MaskRules:
             "never": list(self.never),
             "patterns": dict(self.patterns),
             "fields": dict(self.fields),
+            "detector": self.detector,
         }
 
 
@@ -91,13 +94,17 @@ def load_rules(path: str | Path | None = None) -> MaskRules:
     if not isinstance(use_defaults, bool):
         raise ValueError(f"{file}: use_default_fields must be true or false")
 
+    detector = data.get("detector", "auto")
+    if detector not in DETECTORS:
+        raise ValueError(f"{file}: detector must be one of {', '.join(DETECTORS)}")
+
     fields = {**(DEFAULT_FIELDS if use_defaults else {}), **extra_fields}
     try:
         pattern_spans("", patterns)  # validates names and regexes
         field_spans("", fields)  # validates kinds
     except ValueError as err:
         raise ValueError(f"{file}: {err}") from err
-    return MaskRules(tuple(terms), tuple(never), patterns, fields)
+    return MaskRules(tuple(terms), tuple(never), patterns, fields, detector)
 
 
 def _string_list(data: dict, key: str, file: Path) -> list[str]:

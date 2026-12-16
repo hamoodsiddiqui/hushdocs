@@ -3,6 +3,7 @@
 import json
 
 from mcp_rag.evaluation.pii import Doc, PiiScore, is_caught, load_gretel, markdown_report, score
+from mcp_rag.privacy.gliner_detector import windows
 
 
 def test_caught_needs_half_the_characters():
@@ -56,3 +57,10 @@ def test_report_lists_overall_and_per_label():
     report = markdown_report([s])
     assert "| fake | 1.000 |" in report and "| name (personal) | 20 | 1.00 |" in report
 
+
+def test_windows_cover_text_with_overlap():
+    text = " ".join(f"w{i}" for i in range(10))
+    spans = windows(text, size=4, overlap=1)
+    assert [text[s:e].split()[0] for s, e in spans] == ["w0", "w3", "w6"]
+    assert text[spans[-1][0] : spans[-1][1]].split()[-1] == "w9"
+    assert windows("   ") == []

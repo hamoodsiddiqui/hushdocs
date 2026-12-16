@@ -10,7 +10,7 @@ says exactly what is protected, from whom, and what is not.
 | Reading PDFs, chunking | local | none |
 | Embedding (bge-m3) | local GPU/CPU | none (Hugging Face offline mode, tested with a socket block) |
 | Vector index (Qdrant, embedded mode) | local folder | none |
-| PII detection (Presidio + spaCy) | local | none |
+| PII detection (Presidio + spaCy, GLiNER) | local | none |
 | `search`, `mask` CLI output | your terminal | none |
 | **MCP tool results** (v0.4) | sent to the coding agent's **cloud LLM** | masked text only |
 | Local LLM answers (v0.9) | local | none |
@@ -34,8 +34,11 @@ Python environment, or you copying real text into the chat.
 ## How masking works
 
 1. Detect: Presidio (names, emails, phones, locations, nationalities,
-   cards, IBANs, IPs, URLs), your always-mask terms, your regex
-   patterns, and labelled fields ("Address:", "Date of birth:", ...).
+   cards, IBANs, IPs, URLs, street addresses, bank codes, account
+   numbers and PINs near their keywords, US/UK IDs), the GLiNER PII model
+   when installed (`detector = "auto"`), your always-mask terms, your
+   regex patterns, and labelled fields ("Address:", "Last name:",
+   "Account number:", ...).
 2. Clean up: labels are never PII, every repeat of a detected value is
    masked too, your never-mask list is applied, overlaps are resolved.
 3. Replace with numbered placeholders (`<PERSON_1>`). The same value
@@ -62,11 +65,14 @@ tool accepts only `keep` (never-mask) values, which are not secret.
 
 ## Known limits (honest)
 
-- **Best-effort, never guaranteed.** NER misses some names, especially
-  unusual ones or names in lists without sentence context. Numbers per
-  entity type are measured in v0.8 (`docs/pii-results.md`).
-- **Unlabelled street addresses** are not detected (Presidio has no
-  address recognizer). Labelled ones ("Address: ...") are.
+- **Best-effort, never guaranteed. Measured** (`docs/pii-results.md`,
+  held-out synthetic finance documents): Presidio + GLiNER catches 94%
+  of personal values, and **15.8% of documents still leak at least
+  one**; Presidio alone catches 81% (37.6% of documents leak). Without
+  GLiNER installed, `auto` falls back to Presidio and warns.
+- **Street addresses** in other formats than "12 Main Street" rely on
+  labels ("Address: ...") or GLiNER.
+- **English only:** the language model and recognizers are English.
 - **Dates** are not masked unless labelled as a date of birth
   ("DATE_TIME" flags "30 days", "Monday").
 - **Paraphrases and topics** are not caught: masking "Acme Corp" does not

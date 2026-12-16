@@ -503,3 +503,20 @@ def test_never_value_from_earlier_mapping_is_not_masked():
 def test_empty_never_list_changes_nothing():
     assert drop_never(BOOK, BOOK_SPANS, []) == BOOK_SPANS
 
+
+def test_unknown_detector_name_is_refused():
+    from mcp_rag.privacy.masking import detector_for
+
+    assert detector_for(None) is None and detector_for("presidio") is None
+    with pytest.raises(ValueError, match="unknown PII detector"):
+        detector_for("regex")
+
+
+def test_auto_detector_falls_back_without_gliner(monkeypatch):
+    from mcp_rag.privacy import gliner_detector
+    from mcp_rag.privacy.masking import detector_for
+
+    monkeypatch.setattr(gliner_detector, "gliner_available", lambda: False)
+    assert detector_for("auto") is None  # Presidio only
+    monkeypatch.setattr(gliner_detector, "gliner_available", lambda: True)
+    assert callable(detector_for("auto"))
