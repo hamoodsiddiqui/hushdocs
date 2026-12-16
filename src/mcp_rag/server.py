@@ -26,6 +26,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -41,7 +42,7 @@ from mcp_rag.privacy.session import MaskSession
 from mcp_rag.privacy.store import new_session_id, save_mapping
 from mcp_rag.retrieval.pipeline import search_index
 from mcp_rag.retrieval.sparse import make_sparse
-from mcp_rag.retrieval.vector_store import index_sparse_kind, list_sources, open_store
+from mcp_rag.retrieval.vector_store import IndexBusyError, index_sparse_kind, list_sources, open_store
 
 ALLOWED_DIRS_ENV = "MCP_RAG_ALLOWED_DIRS"
 
@@ -215,6 +216,17 @@ def check_path(path: str, allowed_dirs: list[Path]) -> Path:
     return resolved
 
 
+@contextmanager
+def opened(state: ServerState, hybrid: bool = True):
+    """The index for one tool call; "in use by another process" becomes a
+    clear tool error instead of a generic one."""
+    try:
+        with open_store(state.store_path, sparse=state.sparse() if hybrid else None) as store:
+            yield store
+    except IndexBusyError as err:
+        raise ToolError(str(err)) from None
+
+
 def build_server(state: ServerState) -> MCPServer:
     """The MCP server with its four tools.
 
@@ -238,7 +250,7 @@ def build_server(state: ServerState) -> MCPServer:
         start = time.perf_counter()
         session = state.masking(keep or [])
         real_question = session.restore(question)  # "<PERSON_1>" from earlier results → the real name, locally
-        with open_store(state.store_path, sparse=state.sparse()) as store:
+        with opened(state) as store:
             hits = search_index(store, state.model(), real_question, k, reranker=state.reranker())
         passages = [
             Passage(
@@ -271,7 +283,7 @@ def build_server(state: ServerState) -> MCPServer:
         start = time.perf_counter()
         session = state.masking(keep or [])
         real_question = session.restore(question)
-        with open_store(state.store_path, sparse=state.sparse()) as store:
+        with opened(state) as store:
             hits = search_index(store, state.model(), real_question, k, reranker=state.reranker())
         try:
             llm = state.llm()
@@ -293,7 +305,7 @@ def build_server(state: ServerState) -> MCPServer:
         """All indexed files with their number of chunks and pages."""
         if not state.store_path.exists():
             return DocumentList(documents=[])
-        with open_store(state.store_path) as store:
+        with opened(state, hybrid=False) as store:
             return DocumentList(documents=[DocumentInfo(**d) for d in list_sources(store)])
 
     @server.tool(annotations=read_only)
@@ -305,15 +317,18 @@ def build_server(state: ServerState) -> MCPServer:
         raise ToolError(f"{source} is not indexed. See list_documents.")
 
     def confirm_replace(path: str, overwrite: bool, ctx: Context) -> Any:
-        # Identical content needs no question: index_files will skip it.
         """Ask the user (MCP elicitation) before replacing an indexed file,
         when the client supports it. A yes/no is safe to ask this way; secret
         terms never are (an agent client may answer forms itself)."""
         name = Path(path).name
-        if overwrite or not already_indexed(state.store_path, [path]):
-            return "go"
-        if Path(path).is_file() and unchanged_files(state.store_path, [path]):
-            return "go"
+        try:
+            if overwrite or not already_indexed(state.store_path, [path]):
+                return "go"
+            # Identical content needs no question: index_files will skip it.
+            if Path(path).is_file() and unchanged_files(state.store_path, [path]):
+                return "go"
+        except IndexBusyError:
+            return "go"  # index_document reports the busy index clearly
         caps = ctx.client_capabilities
         if caps is None or caps.elicitation is None:
             return "not_asked"
@@ -341,7 +356,10 @@ def build_server(state: ServerState) -> MCPServer:
                 file=pdf.name,
                 message=f"{pdf.name} is already indexed. Ask the user, then call again with overwrite=true.",
             )
-        report = index_files([pdf], state.store_path, state.model, overwrite=True)
+        try:
+            report = index_files([pdf], state.store_path, state.model, overwrite=True)
+        except IndexBusyError as err:
+            raise ToolError(str(err)) from None
         if report.failed:
             raise ToolError(report.failed[pdf.name])
         if report.unchanged:

@@ -8,6 +8,7 @@ No server, no Docker, no network port.
 """
 
 import json
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -81,6 +82,31 @@ def _needs_encoder(texts: list[str]):
     raise RuntimeError("this index uses hybrid search: open it with its sparse encoder")
 
 
+LOCK_WAIT_SECONDS = 10.0
+
+
+class IndexBusyError(RuntimeError):
+    """Another process (e.g. `mcp-rag index` while the MCP server searches) has the index open."""
+
+
+def connect(path: Path, wait: float = LOCK_WAIT_SECONDS) -> QdrantClient:
+    """An embedded Qdrant client for `path`, waiting up to `wait` seconds
+    if another process holds the folder lock (short searches finish fast)."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            return QdrantClient(path=str(path))
+        except RuntimeError as err:
+            if "already accessed" not in str(err):
+                raise
+            if time.monotonic() >= deadline:
+                raise IndexBusyError(
+                    f"The index at {path} is in use by another mcp-rag process (for example "
+                    "`mcp-rag index` while the MCP server searches). Try again when it has finished."
+                ) from None
+            time.sleep(0.25)
+
+
 @contextmanager
 def open_store(
     path: str | Path = DEFAULT_INDEX_PATH,
@@ -98,11 +124,12 @@ def open_store(
       encoder raises ValueError). Listing, counting and deleting work
       without an encoder.
     - Embedded Qdrant locks the folder: a second open of the same path,
-      while this one is open, raises RuntimeError. Closing in `finally`
-      releases the lock even if the block fails.
+      while this one is open, waits up to LOCK_WAIT_SECONDS, then raises
+      IndexBusyError. Closing in `finally` releases the lock even if the
+      block fails.
     """
     path = Path(path)
-    client = QdrantClient(path=str(path))
+    client = connect(path)
     try:
         kind = index_sparse_kind(path)
         if kind is None and sparse is not None and not client.collection_exists(collection):

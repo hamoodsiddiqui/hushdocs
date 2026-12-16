@@ -43,9 +43,12 @@ def test_creates_missing_folders(tmp_path):
     assert path.is_dir()
 
 
-def test_folder_is_locked_while_open(tmp_path):
+def test_folder_is_locked_while_open(tmp_path, monkeypatch):
+    import mcp_rag.retrieval.vector_store as vs
+
+    monkeypatch.setattr(vs, "LOCK_WAIT_SECONDS", 0.3)
     with open_store(tmp_path):
-        with pytest.raises(RuntimeError, match="already accessed"):
+        with pytest.raises(RuntimeError, match="in use by another"):  # IndexBusyError is a RuntimeError
             with open_store(tmp_path):
                 pass
 
@@ -212,3 +215,17 @@ def test_list_sources_counts_chunks_and_pages_per_file(tmp_path):
 def test_list_sources_on_empty_store(tmp_path):
     with open_store(tmp_path) as store:
         assert list_sources(store) == []
+
+
+def test_busy_index_waits_for_the_lock(tmp_path):
+    import threading
+
+    import mcp_rag.retrieval.vector_store as vs
+
+    path = tmp_path / "index"
+    first = vs.open_store(path)
+    first.__enter__()
+    threading.Timer(0.5, lambda: first.__exit__(None, None, None)).start()
+
+    with vs.open_store(path):  # waits ~0.5 s instead of failing
+        pass

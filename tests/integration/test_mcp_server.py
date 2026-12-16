@@ -268,3 +268,17 @@ def test_ask_documents_explains_a_missing_model(env):
     r = call(server, "ask_documents", {"question": "Where?"})
 
     assert r.is_error and "not downloaded" in r.content[0].text
+
+
+def test_busy_index_is_a_clear_tool_error(env, monkeypatch):
+    import mcp_rag.retrieval.vector_store as vs
+
+    state, pdf = env
+    server = build_server(state)
+    call(server, "index_document", {"path": str(pdf)})
+    monkeypatch.setattr(vs, "LOCK_WAIT_SECONDS", 0.3)
+
+    with vs.open_store(state.store_path):  # e.g. `mcp-rag index` running in a terminal
+        r = call(server, "search_documents", {"question": "Where?"})
+
+    assert r.is_error and "in use by another mcp-rag process" in r.content[0].text

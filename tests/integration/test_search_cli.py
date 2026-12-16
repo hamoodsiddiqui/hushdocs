@@ -301,3 +301,17 @@ def test_reindexing_identical_file_is_skipped_as_unchanged(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "Unchanged, already indexed: a.pdf." in out and stored_count(store) == 2
+
+
+def test_busy_index_is_a_clear_cli_error(tmp_path, capsys, monkeypatch):
+    import mcp_rag.retrieval.vector_store as vs
+
+    pdf = make_pdf(tmp_path / "a.pdf", ["one"])
+    store = tmp_path / "index"
+    main(["index", pdf, "--store", str(store)], embed_model=FAKE)
+    monkeypatch.setattr(vs, "LOCK_WAIT_SECONDS", 0.3)
+
+    with vs.open_store(store):
+        code = main(["search", "one", "--store", str(store)], embed_model=FAKE)
+
+    assert code == 1 and "in use by another mcp-rag process" in capsys.readouterr().err

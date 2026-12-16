@@ -40,6 +40,7 @@ from mcp_rag.retrieval.sparse import make_sparse
 from mcp_rag.vision import VLMS
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
+    IndexBusyError,
     index_sparse_kind,
     open_store,
 )
@@ -538,6 +539,14 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
     """CLI entry point. `embed_model` can be injected (tests use a fake)."""
     args = build_parser().parse_args(argv)
     setup_logging(args.verbose)
+    try:
+        return run_command(args, embed_model)
+    except IndexBusyError as err:
+        print(err, file=sys.stderr)
+        return 1
+
+
+def run_command(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:
     if args.command == "index":
         return run_index(args, embed_model)
     if args.command == "mask":
