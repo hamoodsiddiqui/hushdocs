@@ -13,6 +13,8 @@ Tools:
 - ask_documents(question, k, keep): a short answer from a LOCAL model
   (v0.9), masked, with [n] citations; the real text never leaves.
 - list_documents(): indexed files with chunk and page counts.
+  File names are masked like text ("Jane_Doe_CV.pdf" -> "<PERSON_1> CV.pdf");
+  index_document's result is not: the agent sent that path itself.
 - get_document_metadata(source): one file's chunk and page counts.
 - index_document(path, overwrite): add a PDF; asks before replacing.
 
@@ -255,7 +257,7 @@ def build_server(state: ServerState) -> MCPServer:
         passages = [
             Passage(
                 rank=i,
-                source=h.node.metadata.get("source", "?"),
+                source=session.mask_name(h.node.metadata.get("source", "?")),
                 page=h.node.metadata.get("page", 0),
                 score=round(float(h.score), 4),
                 text=session.mask(h.node.get_content()),
@@ -293,7 +295,9 @@ def build_server(state: ServerState) -> MCPServer:
         result = AnswerResult(
             question_as_sent=session.mask(real_question),
             answer=session.mask(answer.text),
-            citations=[CitationInfo(number=c.number, source=c.source, page=c.page) for c in answer.citations],
+            citations=[
+                CitationInfo(number=c.number, source=session.mask_name(c.source), page=c.page) for c in answer.citations
+            ],
             model=llm.name,
         )
         state.remember(session)
@@ -303,17 +307,25 @@ def build_server(state: ServerState) -> MCPServer:
     @server.tool(annotations=read_only)
     def list_documents() -> DocumentList:
         """All indexed files with their number of chunks and pages."""
+        return DocumentList(documents=[shown for _, shown in indexed_documents()])
+
+    def indexed_documents() -> list[tuple[str, DocumentInfo]]:
+        """(real file name, info as the agent sees it: personal data in the name masked)."""
         if not state.store_path.exists():
-            return DocumentList(documents=[])
+            return []
         with opened(state, hybrid=False) as store:
-            return DocumentList(documents=[DocumentInfo(**d) for d in list_sources(store)])
+            sources = list_sources(store)
+        session = state.masking([])
+        docs = [(d["source"], DocumentInfo(**{**d, "source": session.mask_name(d["source"])})) for d in sources]
+        state.remember(session)
+        return docs
 
     @server.tool(annotations=read_only)
     def get_document_metadata(source: str) -> DocumentInfo:
         """Chunk count and pages of one indexed file (name as in list_documents)."""
-        for doc in list_documents().documents:
-            if doc.source == source:
-                return doc
+        for real, shown in indexed_documents():
+            if source in (shown.source, real):
+                return shown
         raise ToolError(f"{source} is not indexed. See list_documents.")
 
     def confirm_replace(path: str, overwrite: bool, ctx: Context) -> Any:

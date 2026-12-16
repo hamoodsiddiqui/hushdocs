@@ -543,3 +543,14 @@ def test_users_own_terms_are_kept_even_if_generic():
     spans = find_spans("Reset the password now.", terms=["password"], detector=lambda text: [])
 
     assert [s.text for s in spans] == ["password"]
+
+
+def test_file_names_are_masked_like_text():
+    from mcp_rag.privacy.session import MaskSession
+
+    s = MaskSession()
+    first = s.mask("Jane Doe wrote this.")
+    name = s.mask_name("Jane_Doe_CV.pdf")
+
+    assert first == "<PERSON_1> wrote this." and name == "<PERSON_1> CV.pdf"  # same person, same placeholder
+    assert s.mask_name("northwind_handbook.pdf") == "northwind_handbook.pdf"  # nothing to mask: unchanged

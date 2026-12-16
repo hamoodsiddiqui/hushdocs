@@ -282,3 +282,19 @@ def test_busy_index_is_a_clear_tool_error(env, monkeypatch):
         r = call(server, "search_documents", {"question": "Where?"})
 
     assert r.is_error and "in use by another mcp-rag process" in r.content[0].text
+
+
+def test_personal_file_names_are_masked_everywhere(env, tmp_path):
+    state, pdf = env
+    named = pdf.parent / "Jane_Doe_CV.pdf"
+    named.write_bytes(pdf.read_bytes())
+    server = build_server(state)
+    call(server, "index_document", {"path": str(named)})
+
+    found = call(server, "search_documents", {"question": "Where does she work?", "k": 1}).structured_content
+    listed = call(server, "list_documents").structured_content["documents"]
+    meta = call(server, "get_document_metadata", {"source": listed[0]["source"]})
+
+    assert found["passages"][0]["source"] == "<PERSON_1> CV.pdf"
+    assert [d["source"] for d in listed] == ["<PERSON_1> CV.pdf"]
+    assert not meta.is_error and meta.structured_content["pages"] == [1, 2]

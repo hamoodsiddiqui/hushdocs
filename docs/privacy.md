@@ -45,7 +45,9 @@ Python environment, or you copying real text into the chat.
    masked too, your never-mask list is applied, overlaps are resolved.
 3. Replace with numbered placeholders (`<PERSON_1>`). The same value
    gets the same placeholder in the question and in every result.
-4. The **mapping** (placeholder → real value) never leaves the machine.
+4. File names in results are masked the same way ("Jane_Doe_CV.pdf" →
+   "<PERSON_1> CV.pdf"); underscores count as spaces for detection.
+5. The **mapping** (placeholder → real value) never leaves the machine.
    `restore()` puts real values back, locally only.
 
 ## Where your rules live

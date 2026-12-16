@@ -27,6 +27,16 @@ class MaskSession:
         masked, self._mapping = mask(text, self._mapping, **self.rules.as_kwargs())
         return masked
 
+    def mask_name(self, name: str) -> str:
+        """A file name as an LLM may see it: "Jane_Doe_CV.pdf" -> "<PERSON_1> CV.pdf".
+
+        Underscores are read as spaces so names joined by them are found
+        (and get the same placeholder as in the text). A name with nothing
+        to mask comes back exactly as it was ("northwind_handbook.pdf")."""
+        spaced = name.replace("_", " ")
+        masked = self.mask(spaced)
+        return name if masked == spaced else masked
+
     def restore(self, text: str) -> str:
         """Put real values back (only ever shown locally)."""
         return restore(text, self._mapping)
