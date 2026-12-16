@@ -116,11 +116,12 @@ chat. Put real names back into an agent's answer on your machine with
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/unit          # fast, no big models
+pytest tests/unit          # fast, no big models (what CI runs)
 pytest                     # everything; integration tests use the real models
 ```
 
-About 480 tests.
+About 480 tests. CI (`.github/workflows/tests.yml`) runs lint and the
+unit tests on every push.
 
 ## Limits (honest)
 
