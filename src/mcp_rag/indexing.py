@@ -58,8 +58,8 @@ class IndexReport:
 
 
 def default_overlap(chunk_size: int) -> int:
-    """200 tokens, but never more than 20% of the chunk (must stay < size)."""
-    return min(CHUNK_OVERLAP, chunk_size // 5)
+    """20% of the chunk size (102 for the default 512; must stay < size)."""
+    return chunk_size // 5
 
 
 def index_pdfs(

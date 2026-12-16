@@ -4,9 +4,12 @@ from llama_index.core import Document
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import BaseNode, TextNode
 
-# Starting values; to be tuned with measurements in v0.5.
-CHUNK_SIZE = 1024  # tokens
-CHUNK_OVERLAP = 200  # tokens shared between neighbouring chunks
+# Chosen in v0.6 from docs/eval-results.md: with hybrid search, 256, 512
+# and 1024 tie on the eval set (recall@1 0.907) and 128 is worse; 512 put
+# the right chunk first on a real document where 1024 did not, and sends half
+# as much text per passage to the agent as 1024.
+CHUNK_SIZE = 512  # tokens
+CHUNK_OVERLAP = 102  # tokens shared between neighbouring chunks (20%)
 
 
 def chunk_id(i: int, doc: BaseNode) -> str:

@@ -50,8 +50,9 @@ def test_format_hit_none_prints_full_text():
 
 # --- default_overlap ---
 
-def test_default_overlap_is_200_for_big_chunks():
-    assert default_overlap(1024) == 200
+def test_default_overlap_is_20_percent_for_default_and_big_chunks():
+    assert default_overlap(512) == 102
+    assert default_overlap(1024) == 204
 
 
 def test_default_overlap_is_20_percent_for_small_chunks():

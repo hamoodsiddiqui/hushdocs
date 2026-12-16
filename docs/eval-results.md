@@ -81,6 +81,46 @@ trade-off). Chunk size is re-tested there.
 "bm25"`). `--sparse none` / `bge-m3` stay available. Indexes created
 before v0.6 stay dense until rebuilt.
 
+## v0.6: reranking and chunk size
+
+2026-12-16, `mcp-rag eval --chunk-sizes 128,256,512,1024 --sparse none,bm25 --rerankers none,minilm,bge-v2-m3`.
+The reranker reads the top 20 retrieved chunks and keeps 5.
+
+| setting | recall@1 | recall@3 | recall@5 | MRR | query ms p50 |
+|---|---|---|---|---|---|
+| hybrid bm25, chunk 128 | 0.860 | 1.000 | 1.000 | 0.930 | 9 |
+| hybrid bm25, chunk 256 | **0.907** | 1.000 | 1.000 | **0.950** | 9 |
+| hybrid bm25, chunk 512 | **0.907** | 1.000 | 1.000 | **0.950** | 9 |
+| hybrid bm25, chunk 1024 | **0.907** | 1.000 | 1.000 | **0.950** | 10 |
+| hybrid bm25 + rerank minilm, chunk 512 | 0.791 | 0.930 | 0.930 | 0.857 | 25 |
+| hybrid bm25 + rerank bge-v2-m3, chunk 128 | 0.698 | 1.000 | 1.000 | 0.841 | 60 |
+| hybrid bm25 + rerank bge-v2-m3, chunk 256 | 0.791 | 0.977 | 1.000 | 0.882 | 96 |
+| hybrid bm25 + rerank bge-v2-m3, chunk 512 | 0.860 | 0.977 | 1.000 | 0.921 | 159 |
+| dense + rerank bge-v2-m3, chunk 512 | 0.860 | 0.977 | 1.000 | 0.921 | 158 |
+
+Peak RAM 5.6 GB, peak GPU 2.4 GB (embedder + bge reranker).
+
+**Reranking: measured, not kept as default.**
+- Both cross-encoders *lowered* recall@1 (0.907 → 0.860 / 0.791) and
+  added 15-150 ms per query.
+- Why: this corpus has 18-40 chunks, so the 20 candidates are almost the
+  whole index (dense and hybrid rows are identical with a reranker). The
+  cross-encoder judges "does this passage answer a holiday question?",
+  not "is this the *Northwind* handbook?", and undoes the company-name
+  signal that BM25 found.
+- A reranker usually helps on *large* indexes where retrieval's top 20
+  contains many near-misses. Kept as an option (`search --rerank
+  bge-v2-m3`, `MCP_RAG_RERANK=bge-v2-m3` for the server) so it can be
+  re-measured on a bigger corpus.
+
+**Chunk size: 512 (overlap 20% = 102).**
+- With hybrid search, 256 / 512 / 1024 tie; 128 is worse.
+- On a real two-page document (local check, ranks only), the chunk with the
+  answer to "What is my GPA?" was rank 1 at 256 and 512 but rank 2 at
+  1024 (one chunk held the whole page).
+- 512 sends half as much text per passage to the agent as 1024: less
+  data leaves the machine for the same quality.
+
 ## Limits of this evaluation
 
 - Small (43 questions): one question = 2.3 points. Differences under ~5
