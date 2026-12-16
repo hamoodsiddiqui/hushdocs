@@ -159,3 +159,13 @@ def test_crash_text_never_reaches_the_agent(env, monkeypatch):
 
     assert r.is_error
     assert "Jane Doe" not in r.content[0].text and "Baker" not in r.content[0].text
+
+
+def test_index_unreadable_pdf_is_a_clear_error(env):
+    state, pdf = env
+    broken = pdf.parent / "broken.pdf"
+    broken.write_bytes(b"not a pdf")
+
+    r = call(build_server(state), "index_document", {"path": str(broken)})
+
+    assert r.is_error and "not a readable PDF" in r.content[0].text

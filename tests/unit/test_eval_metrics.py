@@ -71,3 +71,9 @@ def test_load_questions_and_duplicate_ids(tmp_path):
     f.write_text(line + "\n" + line + "\n")
     with pytest.raises(ValueError, match="duplicate question id"):
         load_questions(f)
+
+
+def test_peak_memory_reports_ram():
+    from mcp_rag.evaluation.runner import peak_memory
+
+    assert peak_memory().startswith("peak RAM ")

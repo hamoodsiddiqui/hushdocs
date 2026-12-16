@@ -39,6 +39,9 @@ Reproduce with `mcp-rag eval` (see `eval/`).
 - 512 and 1024 give the same 18 chunks: no page is longer than 512
   tokens, so both are "one chunk per page".
 
+Resources for the whole 4-setting run: peak RAM 4.6 GB, peak GPU 1.2 GB
+(bge-m3 in fp16).
+
 **Decision:** the default stays 1024 until v0.6 measures hybrid search
 and a reranker on top (a reranker reads whole chunks, which changes the
 trade-off). Chunk size is re-tested there.

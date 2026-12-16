@@ -20,7 +20,9 @@ rules live in the local rules file; `keep` (never-mask) is safe because
 those values aren't secret.
 """
 
+import logging
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -38,6 +40,10 @@ from mcp_rag.privacy.store import new_session_id, save_mapping
 from mcp_rag.retrieval.vector_store import list_sources, open_store, query_store
 
 ALLOWED_DIRS_ENV = "MCP_RAG_ALLOWED_DIRS"
+
+# Tool calls are logged with counts and timings only: never the question
+# (it may contain names) and never document text.
+log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Searches the user's private local documents (PDFs).
 Results are masked: placeholders like <PERSON_1> or <EMAIL_ADDRESS_2> stand for
@@ -171,6 +177,7 @@ def build_server(state: ServerState) -> MCPServer:
             raise ToolError("k must be between 1 and 20")
         if not state.store_path.exists():
             raise ToolError("No documents are indexed yet. Use index_document first.")
+        start = time.perf_counter()
         with open_store(state.store_path) as store:
             hits = query_store(store, state.model().get_query_embedding(question), k)
         session = state.masking(keep or [])
@@ -186,6 +193,7 @@ def build_server(state: ServerState) -> MCPServer:
         ]
         result = SearchResult(question_as_sent=session.mask(question), passages=passages)
         state.remember(session)
+        log.info("search_documents: k=%d, %d passages, %.0f ms", k, len(passages), (time.perf_counter() - start) * 1000)
         return result
 
     @server.tool(annotations=read_only)
@@ -239,6 +247,8 @@ def build_server(state: ServerState) -> MCPServer:
                 message=f"{pdf.name} is already indexed. Ask the user, then call again with overwrite=true.",
             )
         report = index_files([pdf], state.store_path, state.model, overwrite=True)
+        if report.failed:
+            raise ToolError(report.failed[pdf.name])
         if not report.indexed:
             return IndexResult(status="no_text", file=pdf.name, message="No extractable text (scanned PDF?).")
         status = "replaced" if report.replaced else "indexed"

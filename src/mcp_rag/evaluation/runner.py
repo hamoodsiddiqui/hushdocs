@@ -87,3 +87,16 @@ def markdown_table(rows: list[Row]) -> str:
 
 def rows_as_dicts(rows: list[Row]) -> list[dict]:
     return [asdict(r) for r in rows]
+
+
+def peak_memory() -> str:
+    """Peak RAM of this process and peak GPU memory (if CUDA was used)."""
+    import resource
+
+    import torch
+
+    rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # Linux: KB
+    text = f"peak RAM {rss_mb:.0f} MB"
+    if torch.cuda.is_available() and torch.cuda.max_memory_allocated() > 0:
+        text += f", peak GPU {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB"
+    return text

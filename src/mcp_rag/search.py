@@ -46,10 +46,24 @@ def format_hit(rank: int, hit: NodeWithScore, preview_chars: int | None = 120) -
     return f"{rank}. [{hit.score:.3f}] {meta['source']} p.{meta['page']}: {text}"
 
 
+def setup_logging(verbose: bool) -> None:
+    """Our logs go to stderr (stdout carries results, and the MCP protocol
+    when serving). INFO with -v, else warnings only."""
+    import logging
+
+    logger = logging.getLogger("mcp_rag")
+    if not logger.handlers:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO if verbose else logging.WARNING)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Subcommands: `index` (PDFs -> store), `search` (question -> hits) and
     `mask` (preview what masking would send out)."""
-    parser = argparse.ArgumentParser(prog="mcp_rag", description="Private semantic search over PDFs.")
+    parser = argparse.ArgumentParser(prog="mcp-rag", description="Private semantic search over PDFs.")
+    parser.add_argument("-v", "--verbose", action="store_true", help="log progress to stderr (never document text)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     index = sub.add_parser("index", help="embed PDFs and save them to the index (slow, once)")
@@ -110,7 +124,7 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
 
     from mcp_rag.evaluation.corpus import build_corpus
     from mcp_rag.evaluation.retrieval import load_questions
-    from mcp_rag.evaluation.runner import markdown_table, rows_as_dicts, run_setting
+    from mcp_rag.evaluation.runner import markdown_table, peak_memory, rows_as_dicts, run_setting
 
     questions = load_questions(args.questions)
     sizes = [int(s) for s in args.chunk_sizes.split(",") if s.strip()]
@@ -121,6 +135,7 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
     rows = [row for row, _ in runs]
     print(f"{len(questions)} questions, {len(pdfs)} documents, k={args.k}\n")
     print(markdown_table(rows))
+    print(f"\nResources: {peak_memory()}")
     for row in rows:
         if row.misses:
             print(f"\nMissed in top {args.k} ({row.setting}): {', '.join(row.misses)}")
@@ -238,8 +253,11 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
             "Rename the file, or run again with --overwrite to replace it."
         )
         return 1
+    for name, reason in report.failed.items():
+        print(f"Skipped {name}: {reason}")
     if not report.indexed:
-        print("No extractable text found (scanned PDF? OCR comes in v0.7).")
+        if report.no_text or not report.failed:
+            print("No extractable text found (scanned PDF? OCR comes in v0.7).")
         return 1
     if report.no_text:
         print(f"No extractable text, skipped: {', '.join(report.no_text)}.")
@@ -305,6 +323,7 @@ def mask_hits(hits: list[NodeWithScore], session: MaskSession) -> list[NodeWithS
 def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None) -> int:
     """CLI entry point. `embed_model` can be injected (tests use a fake)."""
     args = build_parser().parse_args(argv)
+    setup_logging(args.verbose)
     if args.command == "index":
         return run_index(args, embed_model)
     if args.command == "mask":

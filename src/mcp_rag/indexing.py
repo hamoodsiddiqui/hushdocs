@@ -4,6 +4,8 @@ Returns an `IndexReport` instead of printing, so the CLI can print it and
 the MCP server can return it as structured data.
 """
 
+import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,8 +16,11 @@ from llama_index.core.schema import TextNode
 from mcp_rag.embeddings.embedder import embed_chunks
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
-from mcp_rag.ingestion.pdf_loader import load_pdf
+from mcp_rag.ingestion.pdf_loader import PdfError, load_pdf
 from mcp_rag.retrieval.vector_store import add_chunks, delete_source, open_store, source_exists
+
+# Logs say what happened (files, counts, timings), never document text.
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -28,6 +33,7 @@ class IndexReport:
     replaced: list[str] = field(default_factory=list)  # old version deleted
     kept_old: list[str] = field(default_factory=list)  # new version had no text
     no_text: list[str] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)  # file name -> why it was skipped
     written: int = 0  # chunks written
     removed: int = 0  # old chunks deleted
 
@@ -85,6 +91,8 @@ def index_files(
     """Embed `paths` and save them, following the same-name policy.
 
     - Missing files raise FileNotFoundError before the slow model load.
+    - A file that isn't a readable PDF is skipped and listed in
+      `report.failed` with the reason; the others are still indexed.
     - A name given twice, or already indexed without `overwrite`, stops
       everything (nothing is written).
     - With `overwrite`, a file's old chunks are deleted only after the new
@@ -104,10 +112,25 @@ def index_files(
         return report
 
     overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
-    chunks = index_pdfs(paths, get_model(), chunk_size, overlap)
+    pages = []
+    for path in paths:
+        try:
+            loaded = load_pdf(path)
+        except PdfError as err:  # one bad file doesn't stop the others
+            report.failed[Path(path).name] = str(err)
+            log.warning("skipped %s: %s", Path(path).name, err)
+            continue
+        log.info("loaded %s: %d pages", Path(path).name, len(loaded))
+        pages += loaded
+
+    chunks = chunk_documents(pages_to_documents(pages), chunk_size, overlap)
+    if chunks:
+        start = time.perf_counter()
+        embed_chunks(chunks, get_model())
+        log.info("embedded %d chunks in %.1f s", len(chunks), time.perf_counter() - start)
     with_text = {c.metadata["source"] for c in chunks}
     report.indexed = sorted(with_text)
-    report.no_text = sorted({Path(p).name for p in paths} - with_text)
+    report.no_text = sorted({Path(p).name for p in paths} - with_text - set(report.failed))
     report.replaced = [name for name in clashes if name in with_text]
     report.kept_old = [name for name in clashes if name not in with_text]
     if not chunks:
@@ -116,4 +139,5 @@ def index_files(
     with open_store(store_path) as store:
         report.removed = sum(delete_source(store, name) for name in report.replaced)
         report.written = add_chunks(store, chunks)
+    log.info("wrote %d chunks, removed %d old ones", report.written, report.removed)
     return report
