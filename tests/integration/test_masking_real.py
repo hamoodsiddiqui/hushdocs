@@ -66,3 +66,17 @@ def test_mask_never_list_end_to_end():
     assert "Chris Voss" in masked
     assert "Jane Doe" not in masked and "Lisbon" not in masked
     assert "Chris Voss" not in mapping.values()
+
+
+def test_no_hidden_value_survives_in_masked_text():
+    text = (
+        "Jane Doe (jane.doe@example.com, +44 20 7946 0958) lives in Lisbon.\n"
+        "Address: 12 Baker Street, London\nDate of birth: 12/03/1990\n"
+        "Her manager John Smith from Acme Corp approved EMP-123456."
+    )
+
+    masked, mapping = mask(text, terms=["Acme Corp"], patterns={"EMPLOYEE_ID": r"EMP-\d{6}"})
+
+    assert len(mapping) >= 7
+    for value in mapping.values():
+        assert value not in masked, value
