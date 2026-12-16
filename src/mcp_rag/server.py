@@ -33,7 +33,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 
-from mcp_rag.indexing import already_indexed, index_files, unchanged_files
+from mcp_rag.indexing import already_indexed, index_files, low_text_note, unchanged_files
 from mcp_rag.privacy.rules import MaskRules
 from mcp_rag.privacy.session import MaskSession
 from mcp_rag.privacy.store import new_session_id, save_mapping
@@ -89,6 +89,7 @@ class IndexResult(BaseModel):
     file: str
     message: str
     chunks_written: int = 0
+    low_text_pages: list[int] = []  # pages with little real text (scanned?)
 
 
 class ReplaceConfirmation(BaseModel):
@@ -276,11 +277,15 @@ def build_server(state: ServerState) -> MCPServer:
             raise ToolError(report.failed[pdf.name])
         if report.unchanged:
             return IndexResult(status="unchanged", file=pdf.name, message=f"{pdf.name} is already indexed with the same content.")
+        low = report.low_text.get(pdf.name, [])
         if not report.indexed:
-            return IndexResult(status="no_text", file=pdf.name, message="No extractable text (scanned PDF?).")
+            return IndexResult(
+                status="no_text", file=pdf.name, message="No extractable text (scanned PDF?).", low_text_pages=low
+            )
         status = "replaced" if report.replaced else "indexed"
+        message = f"{status} {pdf.name}" + (f"; {low_text_note(low)}" if low else "")
         return IndexResult(
-            status=status, file=pdf.name, message=f"{status} {pdf.name}", chunks_written=report.written
+            status=status, file=pdf.name, message=message, chunks_written=report.written, low_text_pages=low
         )
 
     return server

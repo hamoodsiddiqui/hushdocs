@@ -18,6 +18,7 @@ from mcp_rag.embeddings.embedder import embed_chunks
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import PdfError, load_pdf
+from mcp_rag.ingestion.quality import check_pages, needs_ocr
 from mcp_rag.retrieval.sparse import make_sparse
 from mcp_rag.retrieval.vector_store import (
     INDEX_CONFIG,
@@ -49,12 +50,20 @@ class IndexReport:
     no_text: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)  # file name -> why it was skipped
     unchanged: list[str] = field(default_factory=list)  # same content already indexed: nothing to do
+    low_text: dict[str, list[int]] = field(default_factory=dict)  # file -> pages with little real text
     written: int = 0  # chunks written
     removed: int = 0  # old chunks deleted
 
     @property
     def ok(self) -> bool:
         return not self.duplicates and not self.refused and bool(self.indexed or self.unchanged)
+
+
+def low_text_note(pages: list[int]) -> str:
+    """'3 pages have little or no text (scanned?): 2, 5, 9.' (long lists shortened)"""
+    shown = ", ".join(map(str, pages[:10])) + (", ..." if len(pages) > 10 else "")
+    noun = "page has" if len(pages) == 1 else "pages have"
+    return f"{len(pages)} {noun} little or no text (scanned or image-only?): {shown}."
 
 
 def default_overlap(chunk_size: int) -> int:
@@ -171,7 +180,10 @@ def index_files(
             report.failed[Path(path).name] = str(err)
             log.warning("skipped %s: %s", Path(path).name, err)
             continue
-        log.info("loaded %s: %d pages", Path(path).name, len(loaded))
+        loaded = check_pages(loaded)
+        if low := needs_ocr(loaded):
+            report.low_text[Path(path).name] = low
+        log.info("loaded %s: %d pages, %d with little text", Path(path).name, len(loaded), len(low))
         pages += loaded
 
     chunks = chunk_documents(pages_to_documents(pages), chunk_size, overlap)

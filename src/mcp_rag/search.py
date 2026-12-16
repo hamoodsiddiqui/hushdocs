@@ -23,6 +23,7 @@ from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and
     duplicate_names,
     index_files,
     index_pdfs,
+    low_text_note,
 )
 from mcp_rag.ingestion.chunking import CHUNK_SIZE
 from mcp_rag.ingestion.pdf_loader import load_pdf
@@ -297,13 +298,15 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         return 1
     for name, reason in report.failed.items():
         print(f"Skipped {name}: {reason}")
+    for name, pages in report.low_text.items():
+        print(f"{name}: {low_text_note(pages)}")
     if report.unchanged:
         print(f"Unchanged, already indexed: {', '.join(report.unchanged)}.")
         if not report.indexed and not report.failed:
             return 0
     if not report.indexed:
         if report.no_text or not report.failed:
-            print("No extractable text found (scanned PDF? OCR comes in v0.7).")
+            print("No extractable text found (scanned PDF?).")
         return 1
     if report.no_text:
         print(f"No extractable text, skipped: {', '.join(report.no_text)}.")

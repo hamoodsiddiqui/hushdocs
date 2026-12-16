@@ -187,3 +187,15 @@ def test_index_unreadable_pdf_is_a_clear_error(env):
     r = call(build_server(state), "index_document", {"path": str(broken)})
 
     assert r.is_error and "not a readable PDF" in r.content[0].text
+
+
+def test_index_scanned_pdf_reports_low_text_pages(env):
+    from tests.integration.test_scanned_pdfs import scanned_pdf
+
+    state, pdf = env
+    scan = scanned_pdf(pdf.parent / "scan.pdf", pages=3)
+
+    r = call(build_server(state), "index_document", {"path": str(scan)})
+
+    assert r.structured_content["status"] == "no_text"
+    assert r.structured_content["low_text_pages"] == [1, 2, 3]
