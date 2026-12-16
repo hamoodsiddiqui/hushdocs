@@ -121,6 +121,38 @@ Peak RAM 5.6 GB, peak GPU 2.4 GB (embedder + bge reranker).
 - 512 sends half as much text per passage to the agent as 1024: less
   data leaves the machine for the same quality.
 
+## v0.7: scanned documents (OCR)
+
+2026-12-16, `mcp-rag eval --scanned --ocr off,rapidocr,qwen3-vl-2b`.
+Every eval PDF is turned into an image-only copy (rendered at 150 DPI,
+plus a text-layer watermark like the real 63-page guide), then indexed
+with each OCR engine. CER = character error rate of the OCR text against
+the true page text. Measured on the v0.7 corpus (8 documents, 53
+questions, including the two price lists added with table support).
+
+| setting | chunks | recall@1 | recall@3 | recall@5 | MRR | index s |
+|---|---|---|---|---|---|---|
+| scanned, no OCR | 8 | 0.000 | 0.000 | 0.000 | 0.000 | 2.4 |
+| scanned + **RapidOCR** | 22 | **0.925** | 0.981 | 1.000 | **0.954** | 20.9 |
+| scanned + Qwen3-VL-2B | 22 | 0.925 | 0.962 | 1.000 | 0.953 | 120.2 |
+
+| OCR engine | pages | CER (mean) | CER (worst page) | s / page |
+|---|---|---|---|---|
+| RapidOCR (PP-OCRv6 small, ONNX, CPU) | 22 | 0.068 | 0.124 | 0.84 |
+| Qwen3-VL-2B (vision LLM, GPU) | 22 | 0.051 | 0.124 | 5.43 |
+
+**Reading it:**
+- Without OCR a scanned file is invisible (the 8 chunks are the
+  watermark of the 2-page files, too short to detect repeats).
+- Both engines bring search back to text-PDF level. The vision model
+  reads slightly better (CER 5.1% vs 6.8%) but is 6.5x slower and needs
+  a GPU (peak 6 GB).
+
+**Decision:** RapidOCR is the default (`--ocr rapidocr`, runs on CPU,
+only on pages flagged as low text that have images or drawings);
+`--ocr qwen3-vl-2b` for hard scans on a GPU; `--ocr off` to skip.
+Tesseract wasn't compared: it needs a system package (apt).
+
 ## Limits of this evaluation
 
 - Small (43 questions): one question = 2.3 points. Differences under ~5

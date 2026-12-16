@@ -18,6 +18,7 @@ from llama_index.core.schema import NodeWithScore, TextNode
 
 from mcp_rag.embeddings.embedder import get_embed_model
 from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and tests)
+    DEFAULT_OCR,
     already_indexed,
     default_overlap,
     duplicate_names,
@@ -26,6 +27,7 @@ from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and
     low_text_note,
 )
 from mcp_rag.ingestion.chunking import CHUNK_SIZE
+from mcp_rag.ingestion.ocr import OCR_ENGINES
 from mcp_rag.ingestion.pdf_loader import load_pdf
 from mcp_rag.privacy.masking import restore
 from mcp_rag.privacy.review import review
@@ -78,6 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--overwrite", action="store_true", help="replace files whose name is already indexed"
     )
     index.add_argument(
+        "--ocr",
+        choices=OCR_ENGINES + ["off"],
+        help=f"OCR engine for scanned pages (default {DEFAULT_OCR}; vision models need a GPU)",
+    )
+    index.add_argument(
         "--sparse",
         choices=["bge-m3", "bm25", "none"],
         help="search mode of a NEW index: hybrid with these sparse vectors, or dense only (none)",
@@ -119,12 +126,16 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--corpus", type=Path, default=Path("eval/corpus"), help="folder of *.md corpus sources")
     ev.add_argument("--pdfs", type=Path, nargs="*", help="evaluate these PDFs instead of building the corpus")
     ev.add_argument("--questions", type=Path, default=Path("eval/questions.jsonl"))
-    ev.add_argument("--chunk-sizes", default="1024", help="comma-separated, e.g. 128,256,512,1024")
-    ev.add_argument("--sparse", default="none", help="comma-separated: none (dense), bge-m3, bm25")
+    ev.add_argument("--chunk-sizes", default=str(CHUNK_SIZE), help="comma-separated, e.g. 128,256,512,1024")
+    ev.add_argument("--sparse", default="bm25", help="comma-separated: none (dense), bge-m3, bm25")
+    ev.add_argument("--scanned", action="store_true", help="evaluate image-only (scanned) copies of the PDFs")
+    ev.add_argument("--ocr", default="off", help=f"comma-separated OCR engines: off, {', '.join(OCR_ENGINES)}")
     ev.add_argument("--alphas", default="0.5", help="hybrid fusion weights of the dense side, e.g. 0.3,0.5,0.7")
     ev.add_argument("--rerankers", default="none", help="comma-separated: none, minilm, bge-v2-m3")
     ev.add_argument("-k", type=int, default=5, help="hits per question")
     ev.add_argument("--out", type=Path, help="also write the results as JSON")
+
+
 
     serve = sub.add_parser("serve", help="run the MCP server over stdio (for Claude Code, Cursor, ...)")
     serve.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
@@ -145,13 +156,24 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
         rows_as_dicts,
         run_setting,
     )
+    from mcp_rag.evaluation.scanned import ocr_quality, scan_copy
+    from mcp_rag.ingestion.ocr import make_ocr
     from mcp_rag.retrieval.rerank import Reranker
 
     questions = load_questions(args.questions)
     sizes = [int(s) for s in args.chunk_sizes.split(",") if s.strip()]
     model = embed_model or get_embed_model()
+    engines = [e.strip() for e in args.ocr.split(",") if e.strip()]
+    ocr_rows = []
     with tempfile.TemporaryDirectory(prefix="mcp-rag-corpus-") as tmp:
         pdfs = args.pdfs or build_corpus(args.corpus, tmp)
+        if args.scanned:
+            originals = pdfs
+            (Path(tmp) / "scanned").mkdir()
+            pdfs = [scan_copy(p, Path(tmp) / "scanned" / Path(p).name) for p in originals]  # same names: questions match
+            for name in engines:
+                if name != "off":
+                    ocr_rows.append(ocr_quality(originals, pdfs, make_ocr(name)))
         rerankers = [None if r.strip() == "none" else Reranker(r.strip()) for r in args.rerankers.split(",")]
         runs = []
         for size in sizes:
@@ -159,12 +181,20 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
                 sparse = None if kind == "none" else kind
                 for alpha in [float(a) for a in args.alphas.split(",")] if sparse else [0.5]:
                     for reranker in rerankers:
-                        runs.append(
-                            run_setting(pdfs, questions, model, size, k=args.k, sparse=sparse, alpha=alpha, reranker=reranker)
-                        )
+                        for engine in engines:
+                            runs.append(
+                                run_setting(
+                                    pdfs, questions, model, size, k=args.k, sparse=sparse,
+                                    alpha=alpha, reranker=reranker, ocr=engine,
+                                )
+                            )
     rows = [row for row, _ in runs]
     print(f"{len(questions)} questions, {len(pdfs)} documents, k={args.k}\n")
     print(markdown_table(rows))
+    if ocr_rows:
+        print("\n| OCR engine | pages | CER (mean) | CER (worst page) | s / page |\n|---|---|---|---|---|")
+        for r in ocr_rows:
+            print(f"| {r['engine']} | {r['pages']} | {r['cer']:.3f} | {r['worst_cer']:.3f} | {r['s_per_page']:.2f} |")
     print(f"\nResources: {peak_memory()}")
     for row in rows:
         if row.misses:
@@ -286,6 +316,7 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         args.chunk_overlap,
         args.overwrite,
         **sparse_option(args),
+        **({"ocr": args.ocr} if getattr(args, "ocr", None) else {}),
     )
     if report.duplicates:
         print(f"Same file name given twice: {', '.join(report.duplicates)}. Rename one and run again.")
@@ -298,6 +329,8 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         return 1
     for name, reason in report.failed.items():
         print(f"Skipped {name}: {reason}")
+    for name, pages in report.ocr.items():
+        print(f"{name}: read {len(pages)} scanned page(s) with OCR; check important numbers in the original.")
     for name, pages in report.low_text.items():
         print(f"{name}: {low_text_note(pages)}")
     if report.unchanged:

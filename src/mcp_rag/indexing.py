@@ -18,7 +18,8 @@ from mcp_rag.embeddings.embedder import embed_chunks
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import PdfError, load_pdf
-from mcp_rag.ingestion.quality import check_pages, needs_ocr
+from mcp_rag.ingestion.ocr import apply_ocr, make_ocr, ocr_candidates, ocr_pages
+from mcp_rag.ingestion.quality import check_pages, needs_ocr, repeated_lines
 from mcp_rag.retrieval.sparse import make_sparse
 from mcp_rag.retrieval.vector_store import (
     INDEX_CONFIG,
@@ -33,6 +34,10 @@ from mcp_rag.retrieval.vector_store import (
 # Search mode for NEW indexes ("bge-m3" / "bm25" = hybrid, None = dense).
 # Chosen from the eval numbers in docs/eval-results.md.
 DEFAULT_SPARSE: str | None = "bm25"
+
+# OCR engine for pages with little text ("off" = never). Chosen from the
+# scanned-copy measurements in docs/eval-results.md.
+DEFAULT_OCR: str | None = "rapidocr"
 
 # Logs say what happened (files, counts, timings), never document text.
 log = logging.getLogger(__name__)
@@ -51,6 +56,7 @@ class IndexReport:
     failed: dict[str, str] = field(default_factory=dict)  # file name -> why it was skipped
     unchanged: list[str] = field(default_factory=list)  # same content already indexed: nothing to do
     low_text: dict[str, list[int]] = field(default_factory=dict)  # file -> pages with little real text
+    ocr: dict[str, list[int]] = field(default_factory=dict)  # file -> pages read with OCR
     written: int = 0  # chunks written
     removed: int = 0  # old chunks deleted
 
@@ -139,6 +145,7 @@ def index_files(
     chunk_overlap: int | None = None,
     overwrite: bool = False,
     sparse: str | None = DEFAULT_SPARSE,
+    ocr: str | None = DEFAULT_OCR,
 ) -> IndexReport:
     """Embed `paths` and save them, following the same-name policy.
 
@@ -173,6 +180,7 @@ def index_files(
 
     overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
     pages = []
+    engine = None
     for path in paths:
         try:
             loaded = load_pdf(path)
@@ -180,10 +188,20 @@ def index_files(
             report.failed[Path(path).name] = str(err)
             log.warning("skipped %s: %s", Path(path).name, err)
             continue
+        name = Path(path).name
+        repeated = repeated_lines(loaded)
         loaded = check_pages(loaded)
-        if low := needs_ocr(loaded):
-            report.low_text[Path(path).name] = low
-        log.info("loaded %s: %d pages, %d with little text", Path(path).name, len(loaded), len(low))
+        low = needs_ocr(loaded)
+        candidates = ocr_candidates(path, low) if low and ocr not in (None, "off") else []
+        if candidates:
+            engine = engine or make_ocr(ocr)  # loaded once, only if a page needs it
+            loaded = apply_ocr(loaded, ocr_pages(path, candidates, engine), engine.name, repeated)
+            if read := [p["page"] for p in loaded if p.get("ocr")]:
+                report.ocr[name] = read
+            low = [n for n in low if n not in read]  # still empty after OCR (blank pages)
+        if low:
+            report.low_text[name] = low
+        log.info("loaded %s: %d pages, %d OCR, %d with little text", name, len(loaded), len(report.ocr.get(name, [])), len(low))
         pages += loaded
 
     chunks = chunk_documents(pages_to_documents(pages), chunk_size, overlap)

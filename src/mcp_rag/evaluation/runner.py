@@ -48,12 +48,13 @@ def run_setting(
     sparse: str | None = None,
     alpha: float = DEFAULT_ALPHA,
     reranker: Reranker | None = None,
+    ocr: str | None = "off",
 ) -> tuple[Row, EvalResult]:
     overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
     with tempfile.TemporaryDirectory(prefix="mcp-rag-eval-") as tmp:
         store_path = Path(tmp) / "qdrant"
         start = time.perf_counter()
-        report = index_files(pdfs, store_path, lambda: model, chunk_size, overlap, sparse=sparse)
+        report = index_files(pdfs, store_path, lambda: model, chunk_size, overlap, sparse=sparse, ocr=ocr)
         index_seconds = time.perf_counter() - start
 
         encoder = make_sparse(sparse, model)
@@ -67,6 +68,8 @@ def run_setting(
     mode = "dense" if sparse is None else f"hybrid {sparse} a={alpha:g}"
     if reranker is not None:
         mode += f" + rerank {reranker.name}"
+    if ocr not in (None, "off"):
+        mode += f" + OCR {ocr}"
     row = Row(
         setting=f"{mode}, chunk {chunk_size}/{overlap}",
         chunk_size=chunk_size,

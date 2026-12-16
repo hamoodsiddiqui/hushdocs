@@ -55,6 +55,6 @@ def test_eval_command_prints_table_and_writes_json(tmp_path, capsys):
 
     printed = capsys.readouterr().out
     assert code == 0
-    assert "| dense, chunk 128/25 |" in printed and "| dense, chunk 512/102 |" in printed
+    assert "| hybrid bm25 a=0.5, chunk 128/25 |" in printed and "| hybrid bm25 a=0.5, chunk 512/102 |" in printed
     data = json.loads(out.read_text())
     assert len(data["rows"]) == 2 and set(data["ranks"]) == {r["setting"] for r in data["rows"]}

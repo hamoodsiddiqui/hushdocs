@@ -89,7 +89,8 @@ class IndexResult(BaseModel):
     file: str
     message: str
     chunks_written: int = 0
-    low_text_pages: list[int] = []  # pages with little real text (scanned?)
+    low_text_pages: list[int] = []  # pages with little real text, even after OCR
+    ocr_pages: list[int] = []  # pages read with OCR (may hold reading errors)
 
 
 class ReplaceConfirmation(BaseModel):
@@ -283,9 +284,17 @@ def build_server(state: ServerState) -> MCPServer:
                 status="no_text", file=pdf.name, message="No extractable text (scanned PDF?).", low_text_pages=low
             )
         status = "replaced" if report.replaced else "indexed"
-        message = f"{status} {pdf.name}" + (f"; {low_text_note(low)}" if low else "")
+        read = report.ocr.get(pdf.name, [])
+        message = f"{status} {pdf.name}"
+        message += f"; read {len(read)} scanned page(s) with OCR" if read else ""
+        message += f"; {low_text_note(low)}" if low else ""
         return IndexResult(
-            status=status, file=pdf.name, message=message, chunks_written=report.written, low_text_pages=low
+            status=status,
+            file=pdf.name,
+            message=message,
+            chunks_written=report.written,
+            low_text_pages=low,
+            ocr_pages=read,
         )
 
     return server
