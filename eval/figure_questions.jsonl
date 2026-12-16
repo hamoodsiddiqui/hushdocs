@@ -1,0 +1,5 @@
+{"id": "fig-01", "question": "How many support tickets did Northwind open in the third quarter of 2025?", "source": "northwind_quarterly_report.pdf", "page": 1, "answer": "420"}
+{"id": "fig-02", "question": "In which quarter of 2025 did Northwind have the fewest support tickets?", "source": "northwind_quarterly_report.pdf", "page": 1, "answer": "Q2"}
+{"id": "fig-03", "question": "How much revenue did Northwind make in Europe in 2025?", "source": "northwind_quarterly_report.pdf", "page": 2, "answer": "48"}
+{"id": "fig-04", "question": "What was Northwind's revenue from Asia in 2025?", "source": "northwind_quarterly_report.pdf", "page": 2, "answer": "17"}
+{"id": "fig-05", "question": "How many support tickets did Northwind get in Q4 2025?", "source": "northwind_quarterly_report.pdf", "page": 1, "answer": "388"}

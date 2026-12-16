@@ -91,6 +91,7 @@ class IndexResult(BaseModel):
     chunks_written: int = 0
     low_text_pages: list[int] = []  # pages with little real text, even after OCR
     ocr_pages: list[int] = []  # pages read with OCR (may hold reading errors)
+    figures_described: int = 0  # charts/photos described by the local vision model
 
 
 class ReplaceConfirmation(BaseModel):
@@ -295,6 +296,7 @@ def build_server(state: ServerState) -> MCPServer:
             chunks_written=report.written,
             low_text_pages=low,
             ocr_pages=read,
+            figures_described=report.figures.get(pdf.name, 0),
         )
 
     return server

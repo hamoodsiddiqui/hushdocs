@@ -121,6 +121,30 @@ Peak RAM 5.6 GB, peak GPU 2.4 GB (embedder + bge reranker).
 - 512 sends half as much text per passage to the agent as 1024: less
   data leaves the machine for the same quality.
 
+## v0.7: figures (charts described by a local vision model)
+
+2026-12-16, `mcp-rag eval --questions eval/figure_questions.jsonl --figures off,qwen3-vl-2b`.
+The corpus gained a 2-page report whose numbers exist only inside bar
+chart *pictures* (not in the text layer); 5 questions ask for them.
+
+| setting | recall@1 | recall@5 | MRR | index s (whole corpus) |
+|---|---|---|---|---|
+| no figure descriptions | 0.000 | 0.000 | 0.000 | 1.3 |
+| **figures by Qwen3-VL-2B** | **1.000** | 1.000 | **1.000** | 11.6 |
+
+- The relevance rule needs the answer ("420", "Q2", "48") in the
+  retrieved chunk, so this checks that the description *read the
+  numbers correctly*, not only that the page was found.
+- Only 5 questions on simple, clean charts: this shows the mechanism
+  works, not how it does on messy real figures.
+- Cost: ~5 s per figure on the RTX 5060 Ti (2 charts → +10 s), 5 GB GPU.
+  Off by default; `index --figures qwen3-vl-2b` or
+  `MCP_RAG_FIGURES=qwen3-vl-2b` for the server.
+- Main eval unchanged with the report as an extra distractor (53
+  questions, 9 documents: recall@1 0.925, MRR 0.953).
+- Real check: the 63-page image-only guide now indexes as 97 chunks from
+  63 OCR'd pages in 90 s (before v0.7: 63 copies of a watermark).
+
 ## v0.7: tables and text layout
 
 2026-12-16, `mcp-rag eval --layouts plain,tables,markdown`. The corpus

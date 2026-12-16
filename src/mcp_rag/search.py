@@ -28,6 +28,7 @@ from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and
 )
 from mcp_rag.ingestion.chunking import CHUNK_SIZE
 from mcp_rag.ingestion.ocr import OCR_ENGINES
+from mcp_rag.vision import VLMS
 from mcp_rag.ingestion.pdf_loader import load_pdf
 from mcp_rag.privacy.masking import restore
 from mcp_rag.privacy.review import review
@@ -85,6 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"OCR engine for scanned pages (default {DEFAULT_OCR}; vision models need a GPU)",
     )
     index.add_argument(
+        "--figures",
+        choices=sorted(VLMS) + ["off"],
+        help="describe charts and photos with a local vision model (GPU, ~10 s per figure)",
+    )
+    index.add_argument(
         "--sparse",
         choices=["bge-m3", "bm25", "none"],
         help="search mode of a NEW index: hybrid with these sparse vectors, or dense only (none)",
@@ -129,6 +135,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--chunk-sizes", default=str(CHUNK_SIZE), help="comma-separated, e.g. 128,256,512,1024")
     ev.add_argument("--sparse", default="bm25", help="comma-separated: none (dense), bge-m3, bm25")
     ev.add_argument("--scanned", action="store_true", help="evaluate image-only (scanned) copies of the PDFs")
+    ev.add_argument("--figures", default="off", help="comma-separated: off, qwen3-vl-2b, qwen3-vl-4b")
     ev.add_argument("--layouts", default="tables", help="comma-separated text extractors: plain, tables, markdown")
     ev.add_argument("--ocr", default="off", help=f"comma-separated OCR engines: off, {', '.join(OCR_ENGINES)}")
     ev.add_argument("--alphas", default="0.5", help="hybrid fusion weights of the dense side, e.g. 0.3,0.5,0.7")
@@ -184,12 +191,13 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
                     for reranker in rerankers:
                         for engine in engines:
                             for layout in [x.strip() for x in args.layouts.split(",") if x.strip()]:
-                                runs.append(
-                                    run_setting(
-                                        pdfs, questions, model, size, k=args.k, sparse=sparse,
-                                        alpha=alpha, reranker=reranker, ocr=engine, layout=layout,
+                                for figures in [x.strip() for x in args.figures.split(",") if x.strip()]:
+                                    runs.append(
+                                        run_setting(
+                                            pdfs, questions, model, size, k=args.k, sparse=sparse, alpha=alpha,
+                                            reranker=reranker, ocr=engine, layout=layout, figures=figures,
+                                        )
                                     )
-                                )
     rows = [row for row, _ in runs]
     print(f"{len(questions)} questions, {len(pdfs)} documents, k={args.k}\n")
     print(markdown_table(rows))
@@ -329,6 +337,7 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         args.overwrite,
         **sparse_option(args),
         **({"ocr": args.ocr} if getattr(args, "ocr", None) else {}),
+        **({"figures": args.figures} if getattr(args, "figures", None) else {}),
     )
     if report.duplicates:
         print(f"Same file name given twice: {', '.join(report.duplicates)}. Rename one and run again.")
@@ -341,6 +350,8 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         return 1
     for name, reason in report.failed.items():
         print(f"Skipped {name}: {reason}")
+    for name, count in report.figures.items():
+        print(f"{name}: described {count} figure(s) with a local vision model.")
     for name, pages in report.ocr.items():
         print(f"{name}: read {len(pages)} scanned page(s) with OCR; check important numbers in the original.")
     for name, pages in report.low_text.items():

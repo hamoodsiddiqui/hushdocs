@@ -6,6 +6,7 @@ the MCP server can return it as structured data.
 
 import hashlib
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,10 +19,12 @@ from mcp_rag.embeddings.embedder import embed_chunks
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import PdfError, load_pdf
+from mcp_rag.ingestion.figures import describe_figures
 from mcp_rag.ingestion.ocr import apply_ocr, make_ocr, ocr_candidates, ocr_pages
 from mcp_rag.ingestion.quality import check_pages, needs_ocr, repeated_lines
 from mcp_rag.ingestion.tables import DEFAULT_LAYOUT
 from mcp_rag.retrieval.sparse import make_sparse
+from mcp_rag.vision import LocalVlm
 from mcp_rag.retrieval.vector_store import (
     INDEX_CONFIG,
     add_chunks,
@@ -39,6 +42,11 @@ DEFAULT_SPARSE: str | None = "bm25"
 # OCR engine for pages with little text ("off" = never). Chosen from the
 # scanned-copy measurements in docs/eval-results.md.
 DEFAULT_OCR: str | None = "rapidocr"
+
+# Vision model that describes charts and photos ("off" = don't). Off by
+# default: it needs a GPU and ~10 s per figure. MCP_RAG_FIGURES turns it
+# on for the MCP server, e.g. MCP_RAG_FIGURES=qwen3-vl-2b.
+DEFAULT_FIGURES: str | None = os.environ.get("MCP_RAG_FIGURES") or None
 
 # Logs say what happened (files, counts, timings), never document text.
 log = logging.getLogger(__name__)
@@ -58,6 +66,7 @@ class IndexReport:
     unchanged: list[str] = field(default_factory=list)  # same content already indexed: nothing to do
     low_text: dict[str, list[int]] = field(default_factory=dict)  # file -> pages with little real text
     ocr: dict[str, list[int]] = field(default_factory=dict)  # file -> pages read with OCR
+    figures: dict[str, int] = field(default_factory=dict)  # file -> figures described
     written: int = 0  # chunks written
     removed: int = 0  # old chunks deleted
 
@@ -148,6 +157,7 @@ def index_files(
     sparse: str | None = DEFAULT_SPARSE,
     ocr: str | None = DEFAULT_OCR,
     layout: str = DEFAULT_LAYOUT,
+    figures: str | None = DEFAULT_FIGURES,
 ) -> IndexReport:
     """Embed `paths` and save them, following the same-name policy.
 
@@ -182,7 +192,7 @@ def index_files(
 
     overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
     pages = []
-    engine = None
+    engine = vlm = None
     for path in paths:
         try:
             loaded = load_pdf(path, layout)
@@ -201,6 +211,11 @@ def index_files(
             if read := [p["page"] for p in loaded if p.get("ocr")]:
                 report.ocr[name] = read
             low = [n for n in low if n not in read]  # still empty after OCR (blank pages)
+        if figures not in (None, "off"):
+            vlm = vlm or LocalVlm(figures)  # loaded once, only when asked for
+            loaded = describe_figures(path, loaded, vlm)  # full-page scans are excluded by size
+            if described := sum(p.get("figures", 0) for p in loaded):
+                report.figures[name] = described
         if low:
             report.low_text[name] = low
         log.info("loaded %s: %d pages, %d OCR, %d with little text", name, len(loaded), len(report.ocr.get(name, [])), len(low))

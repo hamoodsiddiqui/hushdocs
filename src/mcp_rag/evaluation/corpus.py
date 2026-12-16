@@ -2,14 +2,18 @@
 
 The corpus lives in the repo as text (`eval/corpus/*.md`, pages split by
 a line `<<<PAGE>>>`), and PDFs are generated from it. Pages with a pipe
-table (`| a | b |`) are drawn as HTML with ruled cells (v0.7). Text diffs well,
+table (`| a | b |`) are drawn as HTML with ruled cells, and a line
+`<<<FIGURE: Title | A=1, B=2>>>` becomes a bar chart picture (v0.7). Text diffs well,
 can be reviewed, and contains only invented data; the PDFs are
 reproducible build output (gitignored).
 """
 
+import re
 from pathlib import Path
 
 import pymupdf
+
+from mcp_rag.evaluation.charts import bar_chart_png, parse_figure
 
 PAGE_BREAK = "<<<PAGE>>>"
 PAGE_RECT = pymupdf.Rect(56, 56, 539, 786)  # A4 with ~2 cm margins
@@ -64,6 +68,11 @@ def markdown_to_html(page_md: str) -> str:
     return "\n".join(html)
 
 
+FIGURE = re.compile(r"^<<<FIGURE:\s*(.+?)>>>\s*$", re.MULTILINE)
+TEXT_ABOVE_FIGURE = pymupdf.Rect(56, 56, 539, 470)
+FIGURE_RECT = pymupdf.Rect(80, 490, 515, 760)
+
+
 def build_pdf(source: Path, out_dir: Path) -> Path:
     """Write `<out_dir>/<source stem>.pdf`, one PDF page per source page.
 
@@ -75,7 +84,12 @@ def build_pdf(source: Path, out_dir: Path) -> Path:
     raw_pages = source.read_text(encoding="utf-8").split(PAGE_BREAK)
     for number, (raw, text) in enumerate(zip(raw_pages, split_pages(source.read_text(encoding="utf-8"))), start=1):
         page = doc.new_page(width=595, height=842)
-        if has_table(raw):  # ruled table, like a real price list or schedule
+        figure = FIGURE.search(raw)
+        if figure:  # text on top, a chart picture below (its numbers exist only as pixels)
+            title, data = parse_figure(figure.group(1))
+            page.insert_image(FIGURE_RECT, stream=bar_chart_png(title, data), keep_proportion=True)
+            fits = page.insert_textbox(TEXT_ABOVE_FIGURE, FIGURE.sub("", text).strip(), fontsize=10.5, fontname="helv") >= 0
+        elif has_table(raw):  # ruled table, like a real price list or schedule
             _spare, scale = page.insert_htmlbox(PAGE_RECT, markdown_to_html(raw), css=TABLE_CSS, scale_low=1)
             fits = scale >= 1
         else:
