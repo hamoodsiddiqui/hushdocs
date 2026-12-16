@@ -155,6 +155,14 @@ def build_parser() -> argparse.ArgumentParser:
     evp.add_argument("--skip", type=int, default=500, help="skip the first N (used for tuning)")
     evp.add_argument("--detectors", default="v0.3,presidio", help="comma-separated: v0.3, presidio, gliner, presidio+gliner")
 
+    eva = sub.add_parser("eval-answers", help="measure local LLM answers: correct, cited, says \"don't know\"")
+    eva.add_argument("--corpus", type=Path, default=Path("eval/corpus"), help="folder of *.md corpus sources")
+    eva.add_argument("--questions", type=Path, default=Path("eval/questions.jsonl"))
+    eva.add_argument("--unanswerable", type=Path, default=Path("eval/unanswerable.jsonl"))
+    eva.add_argument("--keys", type=Path, default=Path("eval/answer_keys.jsonl"), help="key facts per question")
+    eva.add_argument("--llms", default=DEFAULT_LLM, help=f"comma-separated: {', '.join(LLMS)}")
+    eva.add_argument("-k", type=int, default=5, help="passages per question")
+
     serve = sub.add_parser("serve", help="run the MCP server over stdio (for Claude Code, Cursor, ...)")
     serve.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
     serve.add_argument("--config", type=Path, help="masking rules file (default: ~/.config/mcp-rag/mask.toml)")
@@ -472,6 +480,46 @@ def run_ask(args: argparse.Namespace, embed_model: BaseEmbedding | None = None, 
     return 0
 
 
+def run_eval_answers(args: argparse.Namespace, embed_model: BaseEmbedding | None = None, llms=None) -> int:
+    """Index the eval corpus once, then score each LLM's answers on it."""
+    import gc
+    import tempfile
+
+    import torch
+
+    from mcp_rag.evaluation.answers import HEADER, evaluate_answers, load_keys, load_unanswerable
+    from mcp_rag.evaluation.corpus import build_corpus
+    from mcp_rag.evaluation.retrieval import load_questions
+    from mcp_rag.generation.llm import make_llm
+    from mcp_rag.indexing import index_files
+
+    questions = load_questions(args.questions)
+    unanswerable = load_unanswerable(args.unanswerable)
+    keys = load_keys(args.keys) if getattr(args, "keys", None) and Path(args.keys).exists() else None
+    model = embed_model or get_embed_model()
+    names = [n.strip() for n in args.llms.split(",") if n.strip()]
+    print(f"{len(questions)} answerable + {len(unanswerable)} unanswerable questions, k={args.k}")
+    print(HEADER)
+    with tempfile.TemporaryDirectory(prefix="mcp-rag-answers-") as tmp:
+        store_path = Path(tmp) / "index"
+        index_files(build_corpus(args.corpus, tmp), store_path, lambda: model)
+        with open_store(store_path, sparse=make_sparse(index_sparse_kind(store_path), model)) as store:
+            hits = {q: search_index(store, model, q, args.k) for q in [q.question for q in questions] + unanswerable}
+        notes = []
+        for i, name in enumerate(names):
+            llm = llms[i] if llms else make_llm(name)
+            score = evaluate_answers(questions, unanswerable, hits.__getitem__, llm, keys)
+            print(score.row(), flush=True)
+            notes.append(f"{score.model}: wrong {', '.join(score.wrong) or '-'}; "
+                         f"answered unanswerable: {len(score.hallucinated)}")
+            del llm
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+    print("\n".join(notes))
+    return 0
+
+
 def mask_hits(hits: list[NodeWithScore], session: MaskSession) -> list[NodeWithScore]:
     """Copies of `hits` whose text is masked with the shared `session`.
 
@@ -502,6 +550,8 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
         return run_serve(args)
     if args.command == "ask":
         return run_ask(args, embed_model)
+    if args.command == "eval-answers":
+        return run_eval_answers(args, embed_model)
     if args.command == "eval-pii":
         return run_eval_pii(args)
     if args.command == "eval":

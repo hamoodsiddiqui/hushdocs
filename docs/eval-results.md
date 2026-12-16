@@ -3,6 +3,33 @@
 How search quality is measured, and the numbers behind each decision.
 Reproduce with `mcp-rag eval` (see `eval/`).
 
+## v0.9: local LLM answers
+
+2026-12-16, `mcp-rag eval-answers --llms qwen3-4b,qwen3-vl-2b`: the
+eval corpus (9 documents) indexed with the defaults, top 5 passages per
+question, greedy decoding, RTX 5060 Ti.
+
+| model | correct | cited the right page | said "don't know" when it should | s per answer p50 / p95 |
+|---|---|---|---|---|
+| **qwen3-4b** (Qwen3-4B-Instruct-2507, default) | **0.962** | **0.943** | **7/8** | 0.8 / 1.8 |
+| qwen3-vl-2b (Qwen3-VL-2B-Instruct, text only) | 0.925 | 0.925 | 6/8 | 0.5 / 1.0 |
+
+- **Correct** = the answer holds the question's key facts
+  (`eval/answer_keys.jsonl`: "fourth" for the sick-note question, "45"
+  for the meal allowance, ...). A first scorer that needed 2/3 of the
+  expected phrase's words marked right answers wrong ("law of Ireland" ≠
+  "laws of Ireland": 0.849 for the 2B model); keys measure the fact.
+- **Errors are real and of one kind:** the answer took a value from a
+  *lookalike* document that was also retrieved (another company's
+  handbook says "third day"; another contract says "99.9 percent"). The
+  corpus has these distractors on purpose. 4B: 2 such errors, 2B: 4.
+- **Unanswerable** (8 plausible questions the documents don't answer):
+  4B answered 1 anyway, 2B 2 (e.g. converting a EUR price to USD by itself).
+- Speed after loading (≈ 6 s for 4B); GPU memory ≈ 8 GB (4B, bf16) + embeddings.
+- Real check: a private document (content not printed)
+  gave a cited answer for "What was the GPA?" (page 1) and "I don't
+  know" for an unrelated question.
+
 ## The test set
 
 - **Corpus:** 6 invented documents, 18 pages (`eval/corpus/*.md`, built
