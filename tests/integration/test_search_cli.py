@@ -328,3 +328,9 @@ def test_index_a_folder(tmp_path, capsys):
     assert stored_count(store) == 2
     assert main(["index", str(tmp_path / "index"), "--store", str(tmp_path / "other")], embed_model=FAKE) == 1
     assert "No PDF files" in capsys.readouterr().out
+
+
+def test_demo_script_is_valid_bash():
+    script = Path(__file__).parents[2] / "scripts" / "demo.sh"
+
+    assert subprocess.run(["bash", "-n", str(script)], capture_output=True).returncode == 0

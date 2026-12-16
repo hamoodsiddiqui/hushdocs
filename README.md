@@ -88,6 +88,9 @@ HF_HUB_OFFLINE=0 mcp-rag ask "How many vacation days do I get?"   # local answer
 mcp-rag mask --pdf contract.pdf --page 2          # preview masking, nothing is sent
 ```
 
+Or see everything at once on invented documents: `bash scripts/demo.sh`
+(`ASK=1` adds local answers).
+
 ### Use it from Claude Code (or any MCP client)
 
 ```bash
