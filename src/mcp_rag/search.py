@@ -18,6 +18,7 @@ from mcp_rag.embeddings.embedder import embed_chunks, get_embed_model
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import load_pdf
+from mcp_rag.privacy.review import review
 from mcp_rag.privacy.rules import load_rules
 from mcp_rag.privacy.session import MaskSession, mapping_table
 from mcp_rag.retrieval.vector_store import (
@@ -120,6 +121,7 @@ def add_mask_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--config", type=Path, help="masking rules file (default: ~/.config/mcp-rag/mask.toml)")
     p.add_argument("--mask", action="append", default=[], metavar="TERM", help="also mask TERM (repeatable)")
     p.add_argument("--keep", action="append", default=[], metavar="TERM", help="never mask TERM (repeatable)")
+    p.add_argument("--review", action="store_true", help="in a terminal: pick values to unmask or add terms first")
 
 
 def mask_session(args: argparse.Namespace) -> MaskSession:
@@ -127,11 +129,27 @@ def mask_session(args: argparse.Namespace) -> MaskSession:
     return MaskSession(load_rules(args.config).with_extras(mask=args.mask, keep=args.keep))
 
 
+def reviewed(args: argparse.Namespace, session: MaskSession, result, redo):
+    """Let the user unmask values or add terms, then mask again from scratch.
+
+    `redo(session)` re-runs all masking with a fresh session built from
+    the updated --keep/--mask lists. Asks until the user presses Enter.
+    Returns the final (session, result).
+    """
+    while True:
+        keep, add = review(session.mapping)
+        if not keep and not add:
+            return session, result
+        args.keep = args.keep + keep
+        args.mask = args.mask + add
+        session = mask_session(args)
+        result = redo(session)
+
+
 def run_mask(args: argparse.Namespace) -> int:
     """Print the masked text and, separately, what was hidden (local only)."""
-    session = mask_session(args)
     if args.pdf is None:
-        masked = session.mask(args.text)
+        texts = [("", args.text)]
     else:
         pages = load_pdf(args.pdf)
         if args.page is not None:
@@ -139,7 +157,15 @@ def run_mask(args: argparse.Namespace) -> int:
             if not pages:
                 print(f"{args.pdf.name} has no page {args.page}.")
                 return 1
-        masked = "\n".join(f"--- {p['source']} p.{p['page']} ---\n{session.mask(p['text'])}" for p in pages)
+        texts = [(f"--- {p['source']} p.{p['page']} ---\n", p["text"]) for p in pages]
+
+    def mask_all(session: MaskSession) -> str:
+        return "\n".join(header + session.mask(text) for header, text in texts)
+
+    session = mask_session(args)
+    masked = mask_all(session)
+    if args.review:
+        session, masked = reviewed(args, session, masked, mask_all)
     print("=== What would be sent ===")
     print(masked)
     print("\n=== What was hidden (stays on this machine) ===")
@@ -220,9 +246,16 @@ def run_search(args: argparse.Namespace, embed_model: BaseEmbedding | None = Non
 
     session = None
     if args.masked:
+
+        def mask_all(s: MaskSession):
+            return s.mask(args.question), mask_hits(hits, s)
+
         session = mask_session(args)
-        print(f"Question as sent: {session.mask(args.question)}")
-        hits = mask_hits(hits, session)
+        masked = mask_all(session)
+        if args.review:
+            session, masked = reviewed(args, session, masked, mask_all)
+        question, hits = masked
+        print(f"Question as sent: {question}")
 
     preview = None if args.full else 120
     for rank, hit in enumerate(hits, start=1):
