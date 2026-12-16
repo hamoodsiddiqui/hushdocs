@@ -1,0 +1,249 @@
+"""MCP server: private document search for coding agents (v0.4).
+
+    python -m mcp_rag serve            # stdio; add it to Claude Code / Cursor
+
+Every text a tool returns is masked first, because tool results go to
+the agent's cloud LLM. One server process = one masking session: the
+same person is <PERSON_1> in every call, and the mapping is saved to a
+private local file so `python -m mcp_rag restore` can put real names
+back into the agent's answer on the user's machine.
+
+Tools:
+- search_documents(question, k, keep): masked passages with source/page.
+- list_documents(): indexed files with chunk and page counts.
+- get_document_metadata(source): one file's chunk and page counts.
+- index_document(path, overwrite): add a PDF; asks before replacing.
+
+There is deliberately no `mask` parameter: a term the agent passes was
+written by the cloud LLM, so the secret would already be out. Always-mask
+rules live in the local rules file; `keep` (never-mask) is safe because
+those values aren't secret.
+"""
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated, Any
+
+from llama_index.core.base.embeddings.base import BaseEmbedding
+from mcp.server.mcpserver import Context, Elicit, MCPServer, Resolve
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel
+
+from mcp_rag.indexing import already_indexed, index_files
+from mcp_rag.privacy.rules import MaskRules
+from mcp_rag.privacy.session import MaskSession
+from mcp_rag.privacy.store import new_session_id, save_mapping
+from mcp_rag.retrieval.vector_store import list_sources, open_store, query_store
+
+ALLOWED_DIRS_ENV = "MCP_RAG_ALLOWED_DIRS"
+
+INSTRUCTIONS = """Searches the user's private local documents (PDFs).
+Results are masked: placeholders like <PERSON_1> or <EMAIL_ADDRESS_2> stand for
+real values that stay on the user's machine. Use the placeholders as-is in your
+answer and never guess what they hide. Cite results as "file.pdf p.N". If the user
+says a masked value is fine to show (e.g. a book's author), pass it in `keep`.
+To see real values, the user runs `python -m mcp_rag restore` locally."""
+
+MASK_NOTE = (
+    "Text is masked. Placeholders stand for real values kept on the user's machine; "
+    "use them as-is and don't guess them. The user can restore them locally."
+)
+
+
+class Passage(BaseModel):
+    rank: int
+    source: str
+    page: int
+    score: float
+    text: str
+
+
+class SearchResult(BaseModel):
+    question_as_sent: str
+    passages: list[Passage]
+    note: str = MASK_NOTE
+
+
+class DocumentInfo(BaseModel):
+    source: str
+    chunks: int
+    pages: list[int]
+
+
+class DocumentList(BaseModel):
+    documents: list[DocumentInfo]
+
+
+class IndexResult(BaseModel):
+    status: str  # indexed | replaced | already_indexed | declined | no_text
+    file: str
+    message: str
+    chunks_written: int = 0
+
+
+class ReplaceConfirmation(BaseModel):
+    replace: bool
+
+
+class ServerState:
+    """What the tools share: index path, rules, model, and the session mapping."""
+
+    def __init__(
+        self,
+        store_path: str | Path,
+        rules: MaskRules | None = None,
+        get_model: Callable[[], BaseEmbedding] | None = None,
+        allowed_dirs: list[Path] | None = None,
+    ):
+        self.store_path = Path(store_path)
+        self.rules = rules or MaskRules()
+        self._get_model = get_model
+        self._model: BaseEmbedding | None = None
+        self.allowed_dirs = allowed_dirs if allowed_dirs is not None else default_allowed_dirs()
+        self.session_id = new_session_id()
+        self.mapping: dict[str, str] = {}
+
+    def model(self) -> BaseEmbedding:
+        """Loaded on first use (a few seconds), then reused."""
+        if self._model is None:
+            if self._get_model is None:
+                from mcp_rag.embeddings.embedder import get_embed_model
+
+                self._get_model = get_embed_model
+            self._model = self._get_model()
+        return self._model
+
+    def masking(self, keep: list[str]) -> MaskSession:
+        """A masking session continuing this server's mapping, plus `keep`."""
+        return MaskSession(self.rules.with_extras(keep=keep), mapping=self.mapping)
+
+    def remember(self, session: MaskSession) -> None:
+        """Keep the grown mapping and save it privately for `restore`."""
+        self.mapping = session.mapping
+        if self.mapping:
+            save_mapping(self.session_id, self.mapping)
+
+
+def default_allowed_dirs() -> list[Path]:
+    """Folders index_document may read: $MCP_RAG_ALLOWED_DIRS (os.pathsep-
+    separated), else the folder the server was started in."""
+    raw = os.environ.get(ALLOWED_DIRS_ENV)
+    dirs = raw.split(os.pathsep) if raw else [os.getcwd()]
+    return [Path(d).expanduser().resolve() for d in dirs if d]
+
+
+def check_path(path: str, allowed_dirs: list[Path]) -> Path:
+    """The resolved PDF path, or ValueError if it's outside the allowed
+    folders or not a PDF. Stops an agent (or a prompt injection in some
+    document) from indexing arbitrary files on the machine."""
+    resolved = Path(path).expanduser().resolve()
+    if not any(resolved.is_relative_to(d) for d in allowed_dirs):
+        raise ValueError(
+            f"{path} is outside the allowed folders ({', '.join(map(str, allowed_dirs))}). "
+            f"Set {ALLOWED_DIRS_ENV} to allow more."
+        )
+    if resolved.suffix.lower() != ".pdf":
+        raise ValueError(f"{path} is not a .pdf file.")
+    if not resolved.is_file():
+        raise FileNotFoundError(f"PDF not found: {path}")
+    return resolved
+
+
+def build_server(state: ServerState) -> MCPServer:
+    """The MCP server with its four tools.
+
+    Errors meant for the agent are raised as ToolError. Any other
+    exception reaches the agent only as a generic "Error executing tool"
+    (the SDK keeps its text on the server), which also stops a crash
+    message from carrying unmasked document text to the LLM.
+    """
+    server = MCPServer("mcp-rag", instructions=INSTRUCTIONS)
+    read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+    @server.tool(annotations=read_only)
+    def search_documents(question: str, k: int = 5, keep: list[str] | None = None) -> SearchResult:
+        """Search the user's indexed documents; returns the k best passages
+        (masked) with file name and page. `keep`: values the user said are
+        fine to show unmasked (e.g. an author's name)."""
+        if not 1 <= k <= 20:
+            raise ToolError("k must be between 1 and 20")
+        if not state.store_path.exists():
+            raise ToolError("No documents are indexed yet. Use index_document first.")
+        with open_store(state.store_path) as store:
+            hits = query_store(store, state.model().get_query_embedding(question), k)
+        session = state.masking(keep or [])
+        passages = [
+            Passage(
+                rank=i,
+                source=h.node.metadata.get("source", "?"),
+                page=h.node.metadata.get("page", 0),
+                score=round(float(h.score), 4),
+                text=session.mask(h.node.get_content()),
+            )
+            for i, h in enumerate(hits, start=1)
+        ]
+        result = SearchResult(question_as_sent=session.mask(question), passages=passages)
+        state.remember(session)
+        return result
+
+    @server.tool(annotations=read_only)
+    def list_documents() -> DocumentList:
+        """All indexed files with their number of chunks and pages."""
+        if not state.store_path.exists():
+            return DocumentList(documents=[])
+        with open_store(state.store_path) as store:
+            return DocumentList(documents=[DocumentInfo(**d) for d in list_sources(store)])
+
+    @server.tool(annotations=read_only)
+    def get_document_metadata(source: str) -> DocumentInfo:
+        """Chunk count and pages of one indexed file (name as in list_documents)."""
+        for doc in list_documents().documents:
+            if doc.source == source:
+                return doc
+        raise ToolError(f"{source} is not indexed. See list_documents.")
+
+    def confirm_replace(path: str, overwrite: bool, ctx: Context) -> Any:
+        """Ask the user (MCP elicitation) before replacing an indexed file,
+        when the client supports it. A yes/no is safe to ask this way; secret
+        terms never are (an agent client may answer forms itself)."""
+        name = Path(path).name
+        if overwrite or not already_indexed(state.store_path, [path]):
+            return "go"
+        caps = ctx.client_capabilities
+        if caps is None or caps.elicitation is None:
+            return "not_asked"
+        return Elicit(f"{name} is already indexed. Replace it with the new version?", ReplaceConfirmation)
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True, open_world_hint=False))
+    def index_document(
+        path: str,
+        overwrite: bool = False,
+        decision: Annotated[Any, Resolve(confirm_replace)] = None,
+    ) -> IndexResult:
+        """Index a PDF so it can be searched. If a file with the same name is
+        already indexed, the user is asked (or pass overwrite=true after they agree)."""
+        try:
+            pdf = check_path(path, state.allowed_dirs)
+        except (ValueError, FileNotFoundError) as err:
+            raise ToolError(str(err)) from err
+        if isinstance(decision, BaseModel):
+            decision = "go" if getattr(decision, "replace", False) else "declined"
+        if decision == "declined":
+            return IndexResult(status="declined", file=pdf.name, message="The user chose not to replace it.")
+        if decision == "not_asked":
+            return IndexResult(
+                status="already_indexed",
+                file=pdf.name,
+                message=f"{pdf.name} is already indexed. Ask the user, then call again with overwrite=true.",
+            )
+        report = index_files([pdf], state.store_path, state.model, overwrite=True)
+        if not report.indexed:
+            return IndexResult(status="no_text", file=pdf.name, message="No extractable text (scanned PDF?).")
+        status = "replaced" if report.replaced else "indexed"
+        return IndexResult(
+            status=status, file=pdf.name, message=f"{status} {pdf.name}", chunks_written=report.written
+        )
+
+    return server

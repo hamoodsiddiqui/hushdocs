@@ -88,7 +88,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     drop = sub.add_parser("forget", help="delete saved MCP session mappings")
     drop.add_argument("--session", help="only this session (default: all)")
+
+    serve = sub.add_parser("serve", help="run the MCP server over stdio (for Claude Code, Cursor, ...)")
+    serve.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
+    serve.add_argument("--config", type=Path, help="masking rules file (default: ~/.config/mcp-rag/mask.toml)")
     return parser
+
+
+def run_serve(args: argparse.Namespace) -> int:
+    """Start the MCP server. Stdout belongs to the protocol: nothing else prints there."""
+    from mcp_rag.server import ServerState, build_server  # heavy import, only when serving
+
+    state = ServerState(args.store.resolve(), load_rules(args.config))
+    build_server(state).run("stdio")
+    return 0
 
 
 def run_restore(args: argparse.Namespace) -> int:
@@ -265,6 +278,8 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
         return run_restore(args)
     if args.command == "forget":
         return run_forget(args)
+    if args.command == "serve":
+        return run_serve(args)
     return run_search(args, embed_model)
 
 

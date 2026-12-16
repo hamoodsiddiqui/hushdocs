@@ -2,8 +2,11 @@
 name = "mcp-rag"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["numpy", "pymupdf", "llama-index-core==0.14.26", "llama-index-embeddings-huggingface==0.9.0", "qdrant-client==1.20.0", "llama-index-vector-stores-qdrant==0.11.0", "presidio-analyzer==2.2.366", "spacy==3.8.21"]
+dependencies = ["numpy", "pymupdf", "llama-index-core==0.14.26", "llama-index-embeddings-huggingface==0.9.0", "qdrant-client==1.20.0", "llama-index-vector-stores-qdrant==0.11.0", "presidio-analyzer==2.2.366", "spacy==3.8.21", "mcp==2.3.0"]
 # Also needed (not on PyPI): python -m spacy download en_core_web_lg   (~400 MB, once)
+
+[project.scripts]
+mcp-rag = "mcp_rag.search:main"
 
 [project.optional-dependencies]
 # Builder tools, not part of the product: pip install -e ".[dev]"
