@@ -5,7 +5,7 @@
 ```
 conda activate rag-private          # or your own environment
 pip install -e .                    # adds the `mcp-rag` command
-mcp-rag index ~/docs/*.pdf          # embed and save (slow, once)
+mcp-rag index ~/docs/               # a folder or PDF files: embed and save (slow, once)
 ```
 
 The first run downloads the models once:

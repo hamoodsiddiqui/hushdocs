@@ -22,6 +22,7 @@ from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and
     already_indexed,
     default_overlap,
     duplicate_names,
+    expand_pdfs,
     index_files,
     index_pdfs,
     low_text_note,
@@ -76,7 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     index = sub.add_parser("index", help="embed PDFs and save them to the index (slow, once)")
-    index.add_argument("pdfs", nargs="+", help="one or more PDF files")
+    index.add_argument("pdfs", nargs="+", help="PDF files, or folders (every PDF inside is indexed)")
     index.add_argument("--chunk-size", type=int, default=CHUNK_SIZE, help="tokens per chunk")
     index.add_argument("--chunk-overlap", type=int, help="default: min(200, 20%% of size)")
     index.add_argument(
@@ -359,8 +360,12 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
     Same-name policy: a file name already in the index is refused unless
     --overwrite is given. Exit code 1 on refusal or no text.
     """
+    pdfs = expand_pdfs(args.pdfs)
+    if not pdfs:
+        print(f"No PDF files in {', '.join(args.pdfs)}.")
+        return 1
     report = index_files(
-        args.pdfs,
+        pdfs,
         args.store,
         lambda: embed_model or get_embed_model(),
         args.chunk_size,

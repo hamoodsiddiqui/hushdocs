@@ -103,3 +103,15 @@ def test_mixed_batch_indexes_only_the_changed_file(tmp_path):
     report = index_files([tmp_path / "a.pdf", tmp_path / "b.pdf"], tmp_path / "idx", lambda: FAKE, overwrite=True)
 
     assert report.unchanged == ["a.pdf"] and report.replaced == ["b.pdf"]
+
+
+def test_folders_expand_to_the_pdfs_inside(tmp_path):
+    from mcp_rag.indexing import expand_pdfs
+
+    (tmp_path / "sub").mkdir()
+    for name in ("b.pdf", "a.PDF", "notes.txt", "sub/c.pdf"):
+        (tmp_path / name).write_bytes(b"%PDF")
+    single = tmp_path / "x.pdf"
+
+    assert expand_pdfs([tmp_path]) == [tmp_path / "a.PDF", tmp_path / "b.pdf", tmp_path / "sub" / "c.pdf"]
+    assert expand_pdfs([single]) == [single]  # files as given, even if missing (index_files reports it)

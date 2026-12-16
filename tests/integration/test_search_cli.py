@@ -315,3 +315,16 @@ def test_busy_index_is_a_clear_cli_error(tmp_path, capsys, monkeypatch):
         code = main(["search", "one", "--store", str(store)], embed_model=FAKE)
 
     assert code == 1 and "in use by another mcp-rag process" in capsys.readouterr().err
+
+
+def test_index_a_folder(tmp_path, capsys):
+    folder = tmp_path / "papers"
+    folder.mkdir()
+    make_pdf(folder / "one.pdf", ["alpha"])
+    make_pdf(folder / "two.pdf", ["beta"])
+    store = tmp_path / "index"
+
+    assert main(["index", str(folder), "--store", str(store)], embed_model=FAKE) == 0
+    assert stored_count(store) == 2
+    assert main(["index", str(tmp_path / "index"), "--store", str(tmp_path / "other")], embed_model=FAKE) == 1
+    assert "No PDF files" in capsys.readouterr().out

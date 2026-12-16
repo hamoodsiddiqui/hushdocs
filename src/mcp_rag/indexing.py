@@ -82,6 +82,18 @@ def low_text_note(pages: list[int]) -> str:
     return f"{len(pages)} {noun} little or no text (scanned or image-only?): {shown}."
 
 
+def expand_pdfs(paths: list[str | Path]) -> list[Path]:
+    """Files as given; a folder becomes the PDFs inside it (and in its
+    subfolders), sorted. `mcp-rag index ~/papers/` indexes them all."""
+    out: list[Path] = []
+    for p in map(Path, paths):
+        if p.is_dir():
+            out += sorted(f for f in p.rglob("*") if f.is_file() and f.suffix.lower() == ".pdf")
+        else:
+            out.append(p)
+    return out
+
+
 def default_overlap(chunk_size: int) -> int:
     """20% of the chunk size (102 for the default 512; must stay < size)."""
     return chunk_size // 5
