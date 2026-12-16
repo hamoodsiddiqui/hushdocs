@@ -37,8 +37,9 @@ from mcp_rag.indexing import already_indexed, index_files, unchanged_files
 from mcp_rag.privacy.rules import MaskRules
 from mcp_rag.privacy.session import MaskSession
 from mcp_rag.privacy.store import new_session_id, save_mapping
+from mcp_rag.retrieval.pipeline import search_index
 from mcp_rag.retrieval.sparse import make_sparse
-from mcp_rag.retrieval.vector_store import index_sparse_kind, list_sources, open_store, query_store
+from mcp_rag.retrieval.vector_store import index_sparse_kind, list_sources, open_store
 
 ALLOWED_DIRS_ENV = "MCP_RAG_ALLOWED_DIRS"
 
@@ -103,8 +104,11 @@ class ServerState:
         rules: MaskRules | None = None,
         get_model: Callable[[], BaseEmbedding] | None = None,
         allowed_dirs: list[Path] | None = None,
+        rerank: str | None = None,
     ):
         self.store_path = Path(store_path)
+        self.rerank = rerank  # reranker name (off by default: see docs/eval-results.md)
+        self._reranker = None
         self.rules = rules or MaskRules()
         self._get_model = get_model
         self._model: BaseEmbedding | None = None
@@ -130,6 +134,14 @@ class ServerState:
         if getattr(self, "_sparse", None) is None or self._sparse.name != kind:
             self._sparse = make_sparse(kind, self.model())
         return self._sparse
+
+    def reranker(self):
+        """The cross-encoder, loaded on first search if one was chosen."""
+        if self.rerank and self._reranker is None:
+            from mcp_rag.retrieval.rerank import Reranker
+
+            self._reranker = Reranker(self.rerank)
+        return self._reranker
 
     def masking(self, keep: list[str]) -> MaskSession:
         """A masking session continuing this server's mapping, plus `keep`."""
@@ -189,7 +201,7 @@ def build_server(state: ServerState) -> MCPServer:
             raise ToolError("No documents are indexed yet. Use index_document first.")
         start = time.perf_counter()
         with open_store(state.store_path, sparse=state.sparse()) as store:
-            hits = query_store(store, state.model().get_query_embedding(question), k, query_str=question)
+            hits = search_index(store, state.model(), question, k, reranker=state.reranker())
         session = state.masking(keep or [])
         passages = [
             Passage(

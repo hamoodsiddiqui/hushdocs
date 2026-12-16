@@ -16,8 +16,10 @@ from llama_index.core.base.embeddings.base import BaseEmbedding
 
 from mcp_rag.evaluation.retrieval import EvalResult, Question, evaluate
 from mcp_rag.indexing import default_overlap, index_files
+from mcp_rag.retrieval.pipeline import search_index
+from mcp_rag.retrieval.rerank import Reranker
 from mcp_rag.retrieval.sparse import make_sparse
-from mcp_rag.retrieval.vector_store import DEFAULT_ALPHA, open_store, query_store
+from mcp_rag.retrieval.vector_store import DEFAULT_ALPHA, open_store
 
 
 @dataclass
@@ -45,6 +47,7 @@ def run_setting(
     k: int = 5,
     sparse: str | None = None,
     alpha: float = DEFAULT_ALPHA,
+    reranker: Reranker | None = None,
 ) -> tuple[Row, EvalResult]:
     overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
     with tempfile.TemporaryDirectory(prefix="mcp-rag-eval-") as tmp:
@@ -57,11 +60,13 @@ def run_setting(
         with open_store(store_path, sparse=encoder) as store:
 
             def search(question: str, n: int):
-                return query_store(store, model.get_query_embedding(question), n, query_str=question, alpha=alpha)
+                return search_index(store, model, question, n, reranker=reranker, alpha=alpha)
 
             result = evaluate(questions, search, k)
 
     mode = "dense" if sparse is None else f"hybrid {sparse} a={alpha:g}"
+    if reranker is not None:
+        mode += f" + rerank {reranker.name}"
     row = Row(
         setting=f"{mode}, chunk {chunk_size}/{overlap}",
         chunk_size=chunk_size,

@@ -172,7 +172,7 @@ def test_crash_text_never_reaches_the_agent(env, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("Jane Doe lives at 12 Baker Street")  # document text in an error
 
-    monkeypatch.setattr("mcp_rag.server.query_store", boom)
+    monkeypatch.setattr("mcp_rag.server.search_index", boom)
     r = call(server, "search_documents", {"question": "x"})
 
     assert r.is_error

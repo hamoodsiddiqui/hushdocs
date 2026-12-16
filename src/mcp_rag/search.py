@@ -9,6 +9,7 @@ store, so PDFs are not re-read on every question.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -25,17 +26,17 @@ from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and
 )
 from mcp_rag.ingestion.chunking import CHUNK_SIZE
 from mcp_rag.ingestion.pdf_loader import load_pdf
+from mcp_rag.privacy.masking import restore
 from mcp_rag.privacy.review import review
 from mcp_rag.privacy.rules import load_rules
-from mcp_rag.privacy.masking import restore
 from mcp_rag.privacy.session import MaskSession, mapping_table
 from mcp_rag.privacy.store import forget, load_mapping
+from mcp_rag.retrieval.pipeline import search_index
 from mcp_rag.retrieval.sparse import make_sparse
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
     index_sparse_kind,
     open_store,
-    query_store,
 )
 
 
@@ -84,6 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
     search = sub.add_parser("search", help="search the saved index (fast)")
     search.add_argument("question")
     search.add_argument("-k", type=int, default=3, help="number of results")
+    search.add_argument(
+        "--rerank", choices=["bge-v2-m3", "minilm"], help="reorder the top 20 with a cross-encoder (slower)"
+    )
     search.add_argument("--full", action="store_true", help="print whole chunks")
     search.add_argument(
         "--masked", action="store_true", help="mask the question and hits, as an LLM would receive them"
@@ -117,6 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--chunk-sizes", default="1024", help="comma-separated, e.g. 128,256,512,1024")
     ev.add_argument("--sparse", default="none", help="comma-separated: none (dense), bge-m3, bm25")
     ev.add_argument("--alphas", default="0.5", help="hybrid fusion weights of the dense side, e.g. 0.3,0.5,0.7")
+    ev.add_argument("--rerankers", default="none", help="comma-separated: none, minilm, bge-v2-m3")
     ev.add_argument("-k", type=int, default=5, help="hits per question")
     ev.add_argument("--out", type=Path, help="also write the results as JSON")
 
@@ -133,19 +138,29 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
 
     from mcp_rag.evaluation.corpus import build_corpus
     from mcp_rag.evaluation.retrieval import load_questions
-    from mcp_rag.evaluation.runner import markdown_table, peak_memory, rows_as_dicts, run_setting
+    from mcp_rag.evaluation.runner import (
+        markdown_table,
+        peak_memory,
+        rows_as_dicts,
+        run_setting,
+    )
+    from mcp_rag.retrieval.rerank import Reranker
 
     questions = load_questions(args.questions)
     sizes = [int(s) for s in args.chunk_sizes.split(",") if s.strip()]
     model = embed_model or get_embed_model()
     with tempfile.TemporaryDirectory(prefix="mcp-rag-corpus-") as tmp:
         pdfs = args.pdfs or build_corpus(args.corpus, tmp)
+        rerankers = [None if r.strip() == "none" else Reranker(r.strip()) for r in args.rerankers.split(",")]
         runs = []
         for size in sizes:
             for kind in [k.strip() for k in args.sparse.split(",") if k.strip()]:
                 sparse = None if kind == "none" else kind
                 for alpha in [float(a) for a in args.alphas.split(",")] if sparse else [0.5]:
-                    runs.append(run_setting(pdfs, questions, model, size, k=args.k, sparse=sparse, alpha=alpha))
+                    for reranker in rerankers:
+                        runs.append(
+                            run_setting(pdfs, questions, model, size, k=args.k, sparse=sparse, alpha=alpha, reranker=reranker)
+                        )
     rows = [row for row, _ in runs]
     print(f"{len(questions)} questions, {len(pdfs)} documents, k={args.k}\n")
     print(markdown_table(rows))
@@ -161,9 +176,14 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
 
 def run_serve(args: argparse.Namespace) -> int:
     """Start the MCP server. Stdout belongs to the protocol: nothing else prints there."""
-    from mcp_rag.server import ServerState, build_server  # heavy import, only when serving
+    from mcp_rag.server import (  # heavy import, only when serving
+        ServerState,
+        build_server,
+    )
 
-    state = ServerState(args.store.resolve(), load_rules(args.config))
+    state = ServerState(
+        args.store.resolve(), load_rules(args.config), rerank=os.environ.get("MCP_RAG_RERANK") or None
+    )
     build_server(state).run("stdio")
     return 0
 
@@ -295,6 +315,16 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
     return 0
 
 
+def reranker_for(args: argparse.Namespace):
+    """The chosen cross-encoder (--rerank / MCP_RAG_RERANK), or None."""
+    name = getattr(args, "rerank", None) or os.environ.get("MCP_RAG_RERANK") or None
+    if name is None:
+        return None
+    from mcp_rag.retrieval.rerank import Reranker
+
+    return Reranker(name)
+
+
 def run_search(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:
     """Embed the question and print the top-k hits. Exit code 1 if no index."""
     # Checked before opening: opening would create an empty folder, and
@@ -306,7 +336,7 @@ def run_search(args: argparse.Namespace, embed_model: BaseEmbedding | None = Non
     model = embed_model or get_embed_model()
     encoder = make_sparse(index_sparse_kind(args.store), model)
     with open_store(args.store, sparse=encoder) as store:
-        hits = query_store(store, model.get_query_embedding(args.question), args.k, query_str=args.question)
+        hits = search_index(store, model, args.question, args.k, reranker=reranker_for(args))
     if not hits:
         print(f"The index at {args.store} is empty. Run `index` on some PDFs first.")
         return 1
