@@ -1,0 +1,20 @@
+# MCP-RAG masking rules. Copy to ~/.config/mcp-rag/mask.toml (or point
+# MCP_RAG_MASK_CONFIG at it). This file stays on your machine: it lists
+# your secrets, so never paste its contents into a prompt.
+
+# Always masked, any case, whole words: <CUSTOM_1>, <CUSTOM_2>, ...
+mask_terms = ["Acme Corp", "Project Falcon"]
+
+# Never masked (false positives such as a book's author).
+keep_terms = ["Chris Voss"]
+
+# Mask the value after "Address:", "Date of birth:", "DOB:", "Born:".
+use_default_fields = true
+
+# Your own ID formats. The name becomes the placeholder: <EMPLOYEE_ID_1>.
+[patterns]
+EMPLOYEE_ID = 'EMP-\d{6}'
+
+# Extra labelled fields (label = placeholder kind), added to the defaults.
+[fields]
+"Passport no" = "PASSPORT"

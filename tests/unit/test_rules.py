@@ -1,0 +1,115 @@
+"""Loading the user's masking rules from a TOML file."""
+
+import pytest
+
+from mcp_rag.privacy.masking import DEFAULT_FIELDS, mask_spans, term_spans
+from mcp_rag.privacy.rules import ENV_VAR, MaskRules, config_path, load_rules
+
+
+@pytest.fixture(autouse=True)
+def no_env(monkeypatch, tmp_path):
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # no real ~/.config file
+
+
+def write(tmp_path, text):
+    f = tmp_path / "mask.toml"
+    f.write_text(text)
+    return f
+
+
+def test_full_file_is_loaded(tmp_path):
+    f = write(tmp_path, '''
+mask_terms = ["Acme Corp"]
+keep_terms = ["Chris Voss"]
+[patterns]
+EMPLOYEE_ID = 'EMP-\\d{6}'
+[fields]
+"Passport no" = "PASSPORT"
+''')
+    rules = load_rules(f)
+
+    assert rules.terms == ("Acme Corp",)
+    assert rules.never == ("Chris Voss",)
+    assert rules.patterns == {"EMPLOYEE_ID": r"EMP-\d{6}"}
+    assert rules.fields == {**DEFAULT_FIELDS, "Passport no": "PASSPORT"}
+
+
+def test_default_fields_can_be_switched_off(tmp_path):
+    rules = load_rules(write(tmp_path, 'use_default_fields = false\n[fields]\n"Ref" = "REF"\n'))
+
+    assert rules.fields == {"Ref": "REF"}
+
+
+def test_no_file_at_default_location_gives_builtin_rules():
+    assert load_rules() == MaskRules()
+
+
+def test_missing_explicit_file_raises(tmp_path):
+    with pytest.raises(FileNotFoundError, match="Mask config not found"):
+        load_rules(tmp_path / "nope.toml")
+
+
+def test_env_var_names_the_file_and_must_exist(tmp_path, monkeypatch):
+    f = write(tmp_path, 'mask_terms = ["X Corp"]\n')
+    monkeypatch.setenv(ENV_VAR, str(f))
+    assert load_rules().terms == ("X Corp",)
+
+    monkeypatch.setenv(ENV_VAR, str(tmp_path / "missing.toml"))
+    with pytest.raises(FileNotFoundError):
+        load_rules()
+
+
+def test_default_path_is_under_user_config():
+    assert config_path().parts[-3:] == (".config", "mcp-rag", "mask.toml")
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("mask_term = ['typo']", "unknown setting"),
+        ("mask_terms = 'Acme'", "list of strings"),
+        ("mask_terms = [1]", "list of strings"),
+        ("use_default_fields = 'yes'", "true or false"),
+        ("[patterns]\nemp = 'x'", "pattern name"),
+        ("[patterns]\nEMP = 'EMP-(\\\\d'", "not a valid regex"),
+        ("[fields]\nAddress = 'address'", "field kind"),
+        ("[fields]\nAddress = 3", "map names to strings"),
+        ("mask_terms = [", "not valid TOML"),
+    ],
+)
+def test_bad_files_fail_loudly_naming_the_file(tmp_path, text, message):
+    f = write(tmp_path, text)
+
+    with pytest.raises(ValueError, match=message) as err:
+        load_rules(f)
+    assert str(f) in str(err.value)
+
+
+def test_with_extras_adds_per_question_terms_without_changing_original():
+    rules = MaskRules(terms=("Acme",), never=("Voss",))
+
+    extra = rules.with_extras(mask=["Falcon"], keep=["Oslo"])
+
+    assert extra.terms == ("Acme", "Falcon") and extra.never == ("Voss", "Oslo")
+    assert rules.terms == ("Acme",)
+
+
+def test_as_kwargs_feeds_mask_spans_pipeline():
+    rules = MaskRules(terms=("Acme Corp",), never=("Acme Corp",))
+    kw = rules.as_kwargs()
+    text = "Acme Corp"
+
+    masked, _ = mask_spans(text, term_spans(text, kw["terms"]), never=kw["never"])
+
+    assert masked == "Acme Corp"
+    assert set(kw) == {"terms", "never", "patterns", "fields"}
+
+
+def test_example_file_in_repo_is_valid():
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parents[2] / "mask.example.toml"
+    rules = load_rules(example)
+
+    assert "Acme Corp" in rules.terms and "EMPLOYEE_ID" in rules.patterns

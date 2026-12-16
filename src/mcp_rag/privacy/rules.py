@@ -1,0 +1,114 @@
+"""The user's own masking rules, from a local TOML file (v0.3).
+
+Always-mask rules are secrets themselves ("Acme Corp" is the thing to
+hide), so they live only in this file on the user's machine, never in a
+prompt or an MCP tool call.
+
+    # ~/.config/mcp-rag/mask.toml   (or the file named by MCP_RAG_MASK_CONFIG)
+    mask_terms = ["Acme Corp", "Project Falcon"]
+    keep_terms = ["Chris Voss"]          # never masked (false positives)
+    use_default_fields = true            # Address:, Date of birth:, DOB:, Born:
+
+    [patterns]                           # NAME = regex  ->  <NAME_1>
+    EMPLOYEE_ID = 'EMP-\\d{6}'
+
+    [fields]                             # label = kind, added to the defaults
+    "Passport no" = "PASSPORT"
+"""
+
+import os
+import tomllib
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from mcp_rag.privacy.masking import DEFAULT_FIELDS, field_spans, pattern_spans
+
+ENV_VAR = "MCP_RAG_MASK_CONFIG"
+DEFAULT_PATH = Path("~/.config/mcp-rag/mask.toml")
+
+_KEYS = {"mask_terms", "keep_terms", "use_default_fields", "patterns", "fields"}
+
+
+@dataclass(frozen=True)
+class MaskRules:
+    """Everything `mask()` needs besides the text. Empty = built-in only."""
+
+    terms: tuple[str, ...] = ()
+    never: tuple[str, ...] = ()
+    patterns: dict[str, str] = field(default_factory=dict)
+    fields: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_FIELDS))
+
+    def with_extras(self, mask: list[str] = (), keep: list[str] = ()) -> "MaskRules":
+        """A copy with per-question extras (CLI --mask / --keep, MCP keep)."""
+        return replace(self, terms=self.terms + tuple(mask), never=self.never + tuple(keep))
+
+    def as_kwargs(self) -> dict:
+        """Keyword arguments for `mask(text, mapping, **rules.as_kwargs())`."""
+        return {
+            "terms": list(self.terms),
+            "never": list(self.never),
+            "patterns": dict(self.patterns),
+            "fields": dict(self.fields),
+        }
+
+
+def config_path(path: str | Path | None = None) -> Path:
+    """The rules file: `path` if given, else $MCP_RAG_MASK_CONFIG, else the default."""
+    chosen = path or os.environ.get(ENV_VAR) or DEFAULT_PATH
+    return Path(chosen).expanduser()
+
+
+def load_rules(path: str | Path | None = None) -> MaskRules:
+    """Read and check the rules file.
+
+    - No file at the *default* location: built-in rules only (most users
+      have none). A file you named explicitly (argument or env var) must
+      exist: a typo in the path must not silently mask less.
+    - Unknown keys, wrong types, bad pattern names, broken regexes and bad
+      field kinds raise ValueError naming the file, for the same reason.
+    """
+    explicit = path is not None or bool(os.environ.get(ENV_VAR))
+    file = config_path(path)
+    if not file.is_file():
+        if explicit:
+            raise FileNotFoundError(f"Mask config not found: {file}")
+        return MaskRules()
+
+    try:
+        data = tomllib.loads(file.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as err:
+        raise ValueError(f"{file}: not valid TOML: {err}") from err
+
+    unknown = set(data) - _KEYS
+    if unknown:
+        raise ValueError(f"{file}: unknown setting(s) {sorted(unknown)}; allowed: {sorted(_KEYS)}")
+
+    terms = _string_list(data, "mask_terms", file)
+    never = _string_list(data, "keep_terms", file)
+    patterns = _string_table(data, "patterns", file)
+    extra_fields = _string_table(data, "fields", file)
+    use_defaults = data.get("use_default_fields", True)
+    if not isinstance(use_defaults, bool):
+        raise ValueError(f"{file}: use_default_fields must be true or false")
+
+    fields = {**(DEFAULT_FIELDS if use_defaults else {}), **extra_fields}
+    try:
+        pattern_spans("", patterns)  # validates names and regexes
+        field_spans("", fields)  # validates kinds
+    except ValueError as err:
+        raise ValueError(f"{file}: {err}") from err
+    return MaskRules(tuple(terms), tuple(never), patterns, fields)
+
+
+def _string_list(data: dict, key: str, file: Path) -> list[str]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValueError(f'{file}: {key} must be a list of strings, e.g. {key} = ["Acme Corp"]')
+    return value
+
+
+def _string_table(data: dict, key: str, file: Path) -> dict[str, str]:
+    value = data.get(key, {})
+    if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
+        raise ValueError(f"{file}: [{key}] must map names to strings")
+    return value
