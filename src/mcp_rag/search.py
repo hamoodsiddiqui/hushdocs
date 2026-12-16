@@ -89,10 +89,45 @@ def build_parser() -> argparse.ArgumentParser:
     drop = sub.add_parser("forget", help="delete saved MCP session mappings")
     drop.add_argument("--session", help="only this session (default: all)")
 
+    ev = sub.add_parser("eval", help="measure search quality on a question set (recall@k, MRR)")
+    ev.add_argument("--corpus", type=Path, default=Path("eval/corpus"), help="folder of *.md corpus sources")
+    ev.add_argument("--pdfs", type=Path, nargs="*", help="evaluate these PDFs instead of building the corpus")
+    ev.add_argument("--questions", type=Path, default=Path("eval/questions.jsonl"))
+    ev.add_argument("--chunk-sizes", default="1024", help="comma-separated, e.g. 128,256,512,1024")
+    ev.add_argument("-k", type=int, default=5, help="hits per question")
+    ev.add_argument("--out", type=Path, help="also write the results as JSON")
+
     serve = sub.add_parser("serve", help="run the MCP server over stdio (for Claude Code, Cursor, ...)")
     serve.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
     serve.add_argument("--config", type=Path, help="masking rules file (default: ~/.config/mcp-rag/mask.toml)")
     return parser
+
+
+def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:
+    """Index the corpus once per chunk size into a temp store and score it."""
+    import json
+    import tempfile
+
+    from mcp_rag.evaluation.corpus import build_corpus
+    from mcp_rag.evaluation.retrieval import load_questions
+    from mcp_rag.evaluation.runner import markdown_table, rows_as_dicts, run_setting
+
+    questions = load_questions(args.questions)
+    sizes = [int(s) for s in args.chunk_sizes.split(",") if s.strip()]
+    model = embed_model or get_embed_model()
+    with tempfile.TemporaryDirectory(prefix="mcp-rag-corpus-") as tmp:
+        pdfs = args.pdfs or build_corpus(args.corpus, tmp)
+        runs = [run_setting(pdfs, questions, model, size, k=args.k) for size in sizes]
+    rows = [row for row, _ in runs]
+    print(f"{len(questions)} questions, {len(pdfs)} documents, k={args.k}\n")
+    print(markdown_table(rows))
+    for row in rows:
+        if row.misses:
+            print(f"\nMissed in top {args.k} ({row.setting}): {', '.join(row.misses)}")
+    if args.out:
+        ranks = {row.setting: result.ranks for row, result in runs}
+        args.out.write_text(json.dumps({"rows": rows_as_dicts(rows), "ranks": ranks}, indent=2))
+    return 0
 
 
 def run_serve(args: argparse.Namespace) -> int:
@@ -280,6 +315,8 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
         return run_forget(args)
     if args.command == "serve":
         return run_serve(args)
+    if args.command == "eval":
+        return run_eval(args, embed_model)
     return run_search(args, embed_model)
 
 

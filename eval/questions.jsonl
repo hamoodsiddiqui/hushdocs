@@ -1,0 +1,43 @@
+{"id": "hb-01", "question": "How many vacation days do full-time staff at Northwind get each year?", "source": "northwind_handbook.pdf", "page": 1, "answer": "28 days of paid annual leave"}
+{"id": "hb-02", "question": "Can Northwind employees move unused holiday to next year?", "source": "northwind_handbook.pdf", "page": 1, "answer": "carry over at most 5 unused days"}
+{"id": "hb-03", "question": "How long is parental leave for the main carer at Northwind?", "source": "northwind_handbook.pdf", "page": 1, "answer": "20 weeks at full pay"}
+{"id": "hb-04", "question": "At Northwind, when do I need a doctor's note when I'm sick?", "source": "northwind_handbook.pdf", "page": 2, "answer": "From the fourth day"}
+{"id": "hb-05", "question": "Which form do I use to claim expenses at Northwind?", "source": "northwind_handbook.pdf", "page": 2, "answer": "form EXP-7"}
+{"id": "hb-06", "question": "What is Northwind's hotel limit per night in Tokyo?", "source": "northwind_handbook.pdf", "page": 2, "answer": "260 euros per night"}
+{"id": "hb-07", "question": "How much is Northwind's daily food allowance when travelling for work?", "source": "northwind_handbook.pdf", "page": 2, "answer": "meal allowance on business trips is 45 euros"}
+{"id": "hb-08", "question": "How many days a week can Northwind staff work from home?", "source": "northwind_handbook.pdf", "page": 3, "answer": "up to three days per week"}
+{"id": "hb-09", "question": "Does Northwind pay for setting up a home office?", "source": "northwind_handbook.pdf", "page": 3, "answer": "home office allowance of 600 euros"}
+{"id": "hb-10", "question": "How long can a Northwind employee work from abroad?", "source": "northwind_handbook.pdf", "page": 3, "answer": "up to 20 working days per year"}
+{"id": "hb-11", "question": "What is the minimum password length at Northwind?", "source": "northwind_handbook.pdf", "page": 3, "answer": "at least 14 characters"}
+{"id": "hb-12", "question": "I lost my Northwind laptop, how quickly do I have to report it?", "source": "northwind_handbook.pdf", "page": 3, "answer": "within one hour of discovery"}
+{"id": "hb-13", "question": "What is the yearly training budget at Northwind?", "source": "northwind_handbook.pdf", "page": 4, "answer": "learning budget of 1,500 euros"}
+{"id": "hb-14", "question": "What are Growth Days?", "source": "northwind_handbook.pdf", "page": 4, "answer": "two working days per quarter on self-directed learning"}
+{"id": "hb-15", "question": "What is the notice period after probation at Northwind?", "source": "northwind_handbook.pdf", "page": 4, "answer": "three months after probation"}
+{"id": "hb-16", "question": "What are Northwind's core working hours?", "source": "northwind_handbook.pdf", "page": 1, "answer": "10:00 to 15:00"}
+{"id": "hb-17", "question": "How much does Northwind put into my pension?", "source": "northwind_handbook.pdf", "page": 4, "answer": "6 percent of base salary"}
+{"id": "hb-18", "question": "When must company card statements be reconciled?", "source": "northwind_handbook.pdf", "page": 2, "answer": "by the fifth working day of the following month"}
+{"id": "hb-19", "question": "Can I accept a gift from a supplier at Northwind?", "source": "northwind_handbook.pdf", "page": 1, "answer": "worth more than 50 euros must be declined"}
+{"id": "hb-20", "question": "Are USB sticks allowed on Northwind laptops?", "source": "northwind_handbook.pdf", "page": 3, "answer": "USB storage devices are blocked"}
+{"id": "hf-01", "question": "How many holiday days do Harbor Freight staff get?", "source": "harbor_handbook.pdf", "page": 1, "answer": "25 days of holiday"}
+{"id": "hf-02", "question": "Which expense form does Harbor use?", "source": "harbor_handbook.pdf", "page": 2, "answer": "form HX-2"}
+{"id": "hf-03", "question": "What is the notice period at Harbor Freight Systems?", "source": "harbor_handbook.pdf", "page": 3, "answer": "two months for all staff"}
+{"id": "hf-04", "question": "From which day of sickness does Harbor need a fit note?", "source": "harbor_handbook.pdf", "page": 1, "answer": "from the third day of sickness"}
+{"id": "va-01", "question": "When must Bluepeak invoices be paid?", "source": "vendor_agreement.pdf", "page": 2, "answer": "within 30 days of the invoice date"}
+{"id": "va-02", "question": "What interest does Bluepeak charge on late payments?", "source": "vendor_agreement.pdf", "page": 2, "answer": "1.5 percent per month"}
+{"id": "va-03", "question": "How long is the initial contract term of MSA-2026-114?", "source": "vendor_agreement.pdf", "page": 1, "answer": "initial term of 24 months"}
+{"id": "va-04", "question": "What uptime does Bluepeak guarantee?", "source": "vendor_agreement.pdf", "page": 3, "answer": "99.5 percent monthly availability"}
+{"id": "va-05", "question": "How fast must Bluepeak resolve critical incidents?", "source": "vendor_agreement.pdf", "page": 3, "answer": "resolved within 4 hours"}
+{"id": "va-06", "question": "Is liability capped for data protection breaches in the Bluepeak agreement?", "source": "vendor_agreement.pdf", "page": 4, "answer": "which are uncapped"}
+{"id": "va-07", "question": "Which country's law governs disputes with Bluepeak?", "source": "vendor_agreement.pdf", "page": 4, "answer": "courts of Amsterdam under Dutch law"}
+{"id": "va-08", "question": "How much is the monthly fee for Bluepeak?", "source": "vendor_agreement.pdf", "page": 2, "answer": "fixed monthly fee of 18,500 euros"}
+{"id": "cc-01", "question": "When are Cobalt Cloud invoices due?", "source": "cobalt_agreement.pdf", "page": 1, "answer": "due within 45 days"}
+{"id": "cc-02", "question": "Which law governs agreement CHA-2025-031?", "source": "cobalt_agreement.pdf", "page": 2, "answer": "laws of Ireland"}
+{"id": "cc-03", "question": "What availability does Cobalt target?", "source": "cobalt_agreement.pdf", "page": 2, "answer": "99.9 percent availability"}
+{"id": "cv-01", "question": "What was Jane's GPA and class rank?", "source": "jane_doe_cv.pdf", "page": 1, "answer": "GPA 3.8/4.0"}
+{"id": "cv-02", "question": "Where does Jane currently work?", "source": "jane_doe_cv.pdf", "page": 1, "answer": "Senior ML Engineer at Bluepeak Analytics"}
+{"id": "cv-03", "question": "Which AWS certification does Jane hold?", "source": "jane_doe_cv.pdf", "page": 2, "answer": "AWS Certified Machine Learning Specialty"}
+{"id": "cv-04", "question": "What is Jane's chess rating?", "source": "jane_doe_cv.pdf", "page": 2, "answer": "club rating 1850"}
+{"id": "rt-01", "question": "How do I factory reset the Atlas router?", "source": "atlas_router_faq.pdf", "page": 1, "answer": "hold the recessed reset button on the back for 15 seconds"}
+{"id": "rt-02", "question": "What does a blinking red light on the Atlas mean?", "source": "atlas_router_faq.pdf", "page": 1, "answer": "firmware update failed"}
+{"id": "rt-03", "question": "Is AR7-4.2.1 the current firmware?", "source": "atlas_router_faq.pdf", "page": 2, "answer": "AR7-4.2.1"}
+{"id": "rt-04", "question": "How long is the warranty on the Atlas R7?", "source": "atlas_router_faq.pdf", "page": 3, "answer": "three-year limited warranty"}
