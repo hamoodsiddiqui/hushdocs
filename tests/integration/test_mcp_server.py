@@ -199,3 +199,22 @@ def test_index_scanned_pdf_reports_low_text_pages(env):
 
     assert r.structured_content["status"] == "no_text"
     assert r.structured_content["low_text_pages"] == [1, 2, 3]
+
+
+def test_placeholders_in_a_question_are_resolved_locally(env, monkeypatch):
+    import mcp_rag.server as server_module
+
+    state, pdf = env
+    server = build_server(state)
+    call(server, "index_document", {"path": str(pdf)})
+    call(server, "search_documents", {"question": "Where does Jane Doe work?", "k": 2})  # agent learns <PERSON_1>
+
+    searched = []
+    real_search = server_module.search_index
+    monkeypatch.setattr(
+        server_module, "search_index", lambda store, model, q, k, **kw: searched.append(q) or real_search(store, model, q, k, **kw)
+    )
+    r = call(server, "search_documents", {"question": "What email does <PERSON_1> use?", "k": 2})
+
+    assert searched == ["What email does Jane Doe use?"]  # the search used the real name, on this machine
+    assert r.structured_content["question_as_sent"] == "What email does <PERSON_1> use?"  # the agent never sees it

@@ -50,8 +50,10 @@ log = logging.getLogger(__name__)
 INSTRUCTIONS = """Searches the user's private local documents (PDFs).
 Results are masked: placeholders like <PERSON_1> or <EMAIL_ADDRESS_2> stand for
 real values that stay on the user's machine. Use the placeholders as-is in your
-answer and never guess what they hide. Cite results as "file.pdf p.N". If the user
-says a masked value is fine to show (e.g. a book's author), pass it in `keep`.
+answer and never guess what they hide. Cite results as "file.pdf p.N". You may put
+placeholders from earlier results in a question ("Where did <PERSON_1> study?"):
+they are resolved locally. If the user says a masked value is fine to show (e.g.
+a book's author), pass it in `keep`.
 To see real values, the user runs `python -m mcp_rag restore` locally."""
 
 MASK_NOTE = (
@@ -203,9 +205,10 @@ def build_server(state: ServerState) -> MCPServer:
         if not state.store_path.exists():
             raise ToolError("No documents are indexed yet. Use index_document first.")
         start = time.perf_counter()
-        with open_store(state.store_path, sparse=state.sparse()) as store:
-            hits = search_index(store, state.model(), question, k, reranker=state.reranker())
         session = state.masking(keep or [])
+        real_question = session.restore(question)  # "<PERSON_1>" from earlier results → the real name, locally
+        with open_store(state.store_path, sparse=state.sparse()) as store:
+            hits = search_index(store, state.model(), real_question, k, reranker=state.reranker())
         passages = [
             Passage(
                 rank=i,
@@ -216,7 +219,7 @@ def build_server(state: ServerState) -> MCPServer:
             )
             for i, h in enumerate(hits, start=1)
         ]
-        result = SearchResult(question_as_sent=session.mask(question), passages=passages)
+        result = SearchResult(question_as_sent=session.mask(real_question), passages=passages)
         state.remember(session)
         log.info("search_documents: k=%d, %d passages, %.0f ms", k, len(passages), (time.perf_counter() - start) * 1000)
         return result
