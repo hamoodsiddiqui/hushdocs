@@ -143,6 +143,10 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("-k", type=int, default=5, help="hits per question")
     ev.add_argument("--out", type=Path, help="also write the results as JSON")
 
+    evp = sub.add_parser("eval-pii", help="measure PII masking on a public labelled dataset (downloads it once)")
+    evp.add_argument("--docs", type=int, default=500, help="number of documents")
+    evp.add_argument("--skip", type=int, default=500, help="skip the first N (used for tuning)")
+    evp.add_argument("--detectors", default="v0.3,presidio", help="comma-separated: v0.3, presidio")
 
 
     serve = sub.add_parser("serve", help="run the MCP server over stdio (for Claude Code, Cursor, ...)")
@@ -222,6 +226,18 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
     if args.out:
         ranks = {row.setting: result.ranks for row, result in runs}
         args.out.write_text(json.dumps({"rows": rows_as_dicts(rows), "ranks": ranks}, indent=2))
+    return 0
+
+
+def run_eval_pii(args: argparse.Namespace) -> int:
+    """Score the masking on labelled synthetic documents (docs/pii-results.md)."""
+    from mcp_rag.evaluation.pii import detector, load_gretel, markdown_report, score
+
+    docs = load_gretel(args.docs, args.skip)
+    names = [n.strip() for n in args.detectors.split(",") if n.strip()]
+    scores = [score(docs, detector(name), name) for name in names]
+    print(f"{len(docs)} documents (gretelai/synthetic_pii_finance_multilingual, English test, from #{args.skip})\n")
+    print(markdown_report(scores))
     return 0
 
 
@@ -450,6 +466,8 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
         return run_forget(args)
     if args.command == "serve":
         return run_serve(args)
+    if args.command == "eval-pii":
+        return run_eval_pii(args)
     if args.command == "eval":
         return run_eval(args, embed_model)
     return run_search(args, embed_model)

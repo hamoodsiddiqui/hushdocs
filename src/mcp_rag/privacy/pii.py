@@ -13,6 +13,8 @@ from functools import lru_cache
 from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 
+from mcp_rag.privacy.recognizers import EXTRA_ENTITIES, extra_recognizers
+
 SPACY_MODEL = "en_core_web_lg"
 
 # The entity types we look for. Presidio knows more (mostly US/UK IDs
@@ -31,7 +33,7 @@ DEFAULT_ENTITIES = (
     "IBAN_CODE",
     "IP_ADDRESS",
     "URL",
-)
+) + EXTRA_ENTITIES  # v0.8: addresses, bank codes, accounts, PINs, US/UK IDs (docs/pii-results.md)
 
 # Findings below this confidence are dropped.
 MIN_SCORE = 0.4
@@ -57,7 +59,10 @@ def get_analyzer() -> AnalyzerEngine:
             "models": [{"lang_code": "en", "model_name": SPACY_MODEL}],
         }
     ).create_engine()
-    return AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
+    analyzer = AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
+    for recognizer in extra_recognizers():  # v0.8: addresses, SWIFT, accounts, PINs, IPv6
+        analyzer.registry.add_recognizer(recognizer)
+    return analyzer
 
 
 def detect_pii(

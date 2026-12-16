@@ -8,8 +8,11 @@ mask_terms = ["Acme Corp", "Project Falcon"]
 # Never masked (false positives such as a book's author).
 keep_terms = ["Chris Voss"]
 
-# Mask the value after "Address:", "Date of birth:", "DOB:", "Born:".
+# Mask the value after form labels: "Address:", "Date of birth:", "DOB:",
+# "Born:", "First/Last name:", "Surname:", "Phone:", "SSN:", "Passport
+# number:", "Account number:", "IBAN:", "PIN:", "Password:", ...
 use_default_fields = true
+
 
 # Your own ID formats. The name becomes the placeholder: <EMPLOYEE_ID_1>.
 [patterns]

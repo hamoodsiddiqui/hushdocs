@@ -322,11 +322,11 @@ from mcp_rag.privacy.masking import DEFAULT_FIELDS, field_spans  # noqa: E402
 
 
 def test_field_value_is_masked_and_label_kept():
-    text = "Name: Jane\nAddress: 12 Baker Street, London\nPhone: none"
+    text = "Name: Jane\nAddress: 12 Baker Street, London\nNotes: none"
 
     masked, mapping = mask_spans(text, field_spans(text, DEFAULT_FIELDS))
 
-    assert masked == "Name: Jane\nAddress: <ADDRESS_1>\nPhone: none"
+    assert masked == "Name: Jane\nAddress: <ADDRESS_1>\nNotes: none"
     assert mapping == {"<ADDRESS_1>": "12 Baker Street, London"}
 
 
@@ -349,7 +349,7 @@ def test_label_must_be_a_whole_word():
 
 
 def test_value_on_next_line_is_taken():
-    text = "Address:\n  12 Baker Street\nPhone: none"
+    text = "Address:\n  12 Baker Street\nNotes: none"
 
     spans = field_spans(text, DEFAULT_FIELDS)
 
@@ -502,3 +502,4 @@ def test_never_value_from_earlier_mapping_is_not_masked():
 
 def test_empty_never_list_changes_nothing():
     assert drop_never(BOOK, BOOK_SPANS, []) == BOOK_SPANS
+

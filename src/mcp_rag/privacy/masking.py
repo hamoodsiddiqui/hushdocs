@@ -82,14 +82,36 @@ def pattern_spans(text: str, patterns: dict[str, str]) -> list[PiiSpan]:
 
 
 # Labels whose value is personal on CVs and forms, and the placeholder
-# kind for that value. Presidio has no street-address recognizer, and
-# DATE_TIME is off (too noisy), so these fill both gaps. A general
-# address regex was rejected: formats differ by country, labels don't.
+# kind for that value. DATE_TIME detection is off (too noisy), so a date
+# of birth is found by its label. Addresses: labels work in any country;
+# v0.8 added a street-address regex for the English "12 Main Street"
+# format on top (privacy/recognizers.py, measured in docs/pii-results.md).
+# v0.8 also added name, phone, ID and account labels: on a form, the
+# value after "Last name:" or "Account number:" is personal even when no
+# model recognizes it (an unusual surname, a made-up looking number).
+# Plain "Name:" is not a default: "Company name:" would match it.
 DEFAULT_FIELDS = {
     "Address": "ADDRESS",
     "Date of birth": "DATE_OF_BIRTH",
     "DOB": "DATE_OF_BIRTH",
     "Born": "DATE_OF_BIRTH",
+    "First name": "PERSON",
+    "Last name": "PERSON",
+    "Surname": "PERSON",
+    "Given name": "PERSON",
+    "Full name": "PERSON",
+    "Phone": "PHONE_NUMBER",
+    "Telephone": "PHONE_NUMBER",
+    "Mobile": "PHONE_NUMBER",
+    "SSN": "ID",
+    "Social security number": "ID",
+    "Passport number": "ID",
+    "Driver's license number": "ID",
+    "Account number": "ACCOUNT_NUMBER",
+    "Routing number": "ACCOUNT_NUMBER",
+    "IBAN": "IBAN_CODE",
+    "PIN": "PIN",
+    "Password": "PASSWORD",
 }
 
 
@@ -235,7 +257,7 @@ def mask_spans(
     placeholder_for = {(_kind(p), value): p for p, value in mapping.items()}
 
     parts, pos = [], 0
-    for span in resolve_overlaps(drop_never(text, add_repeats(text, spans, mapping), list(never))):
+    for span in final_spans(text, spans, mapping, never):
         key = (span.kind, span.text)
         if key not in placeholder_for:
             number = sum(1 for p in mapping if _kind(p) == span.kind) + 1
@@ -246,6 +268,34 @@ def mask_spans(
         pos = span.end
     parts.append(text[pos:])
     return "".join(parts), mapping
+
+
+def final_spans(
+    text: str, spans: list[PiiSpan], mapping: Mapping | None = None, never: list[str] = ()
+) -> list[PiiSpan]:
+    """The spans that will really be masked: repeats added, `never` terms
+    dropped, overlaps resolved. Used by mask_spans and the PII evaluation."""
+    return resolve_overlaps(drop_never(text, add_repeats(text, spans, mapping or {}), list(never)))
+
+
+def find_spans(
+    text: str,
+    terms: list[str] = (),
+    patterns: dict[str, str] | None = None,
+    fields: dict[str, str] | None = None,
+    detector=None,
+) -> list[PiiSpan]:
+    """Everything that should be masked, before cleanup: the detector's
+    findings (default: Presidio's detect_pii) cut at field labels, plus the
+    user's terms, patterns and labelled fields (None = DEFAULT_FIELDS)."""
+    fields = DEFAULT_FIELDS if fields is None else fields
+    found = (detector or detect_pii)(text)
+    return (
+        cut_at_labels(text, found, label_ranges(text, fields))
+        + term_spans(text, list(terms))
+        + pattern_spans(text, patterns or {})
+        + field_spans(text, fields)
+    )
 
 
 def mask(
@@ -260,14 +310,7 @@ def mask(
     with the user's always-mask `terms`, named regex `patterns` and
     labelled `fields` (None means DEFAULT_FIELDS; {} turns them off).
     Anything inside a `never` term stays as it is."""
-    fields = DEFAULT_FIELDS if fields is None else fields
-    spans = (
-        cut_at_labels(text, detect_pii(text), label_ranges(text, fields))
-        + term_spans(text, list(terms))
-        + pattern_spans(text, patterns or {})
-        + field_spans(text, fields)
-    )
-    return mask_spans(text, spans, mapping, never)
+    return mask_spans(text, find_spans(text, terms, patterns, fields), mapping, never)
 
 
 # What a placeholder looks like: <PERSON_1>, <EMAIL_ADDRESS_12>.
