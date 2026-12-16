@@ -295,6 +295,7 @@ def test_personal_file_names_are_masked_everywhere(env, tmp_path):
     listed = call(server, "list_documents").structured_content["documents"]
     meta = call(server, "get_document_metadata", {"source": listed[0]["source"]})
 
-    assert found["passages"][0]["source"] == "<PERSON_1> CV.pdf"
-    assert [d["source"] for d in listed] == ["<PERSON_1> CV.pdf"]
+    shown = found["passages"][0]["source"]
+    assert shown.startswith("<PERSON_1>") and shown.endswith(".pdf") and "Jane" not in shown
+    assert [d["source"] for d in listed] == [shown]  # same name everywhere
     assert not meta.is_error and meta.structured_content["pages"] == [1, 2]

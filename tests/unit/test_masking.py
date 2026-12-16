@@ -554,3 +554,13 @@ def test_file_names_are_masked_like_text():
 
     assert first == "<PERSON_1> wrote this." and name == "<PERSON_1> CV.pdf"  # same person, same placeholder
     assert s.mask_name("northwind_handbook.pdf") == "northwind_handbook.pdf"  # nothing to mask: unchanged
+
+
+def test_file_name_extension_is_never_masked():
+    from mcp_rag.privacy.rules import MaskRules
+    from mcp_rag.privacy.session import MaskSession
+
+    s = MaskSession(MaskRules(terms=("Acme",)))
+
+    assert s.mask_name("Acme_report.pdf") == "<CUSTOM_1> report.pdf"
+    assert s.mask_name("README") == "README"

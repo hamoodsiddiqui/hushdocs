@@ -33,9 +33,12 @@ class MaskSession:
         Underscores are read as spaces so names joined by them are found
         (and get the same placeholder as in the text). A name with nothing
         to mask comes back exactly as it was ("northwind_handbook.pdf")."""
-        spaced = name.replace("_", " ")
-        masked = self.mask(spaced)
-        return name if masked == spaced else masked
+        stem, dot, ext = name.rpartition(".")
+        if not dot:
+            stem, ext = name, ""
+        spaced = stem.replace("_", " ")
+        masked = self.mask(spaced)  # the extension is left out: a detector may swallow it ("Jane Doe CV.pdf")
+        return name if masked == spaced else masked + dot + ext
 
     def restore(self, text: str) -> str:
         """Put real values back (only ever shown locally)."""
