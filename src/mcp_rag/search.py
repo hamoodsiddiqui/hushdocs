@@ -18,6 +18,8 @@ from mcp_rag.embeddings.embedder import embed_chunks, get_embed_model
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import load_pdf
+from mcp_rag.privacy.rules import load_rules
+from mcp_rag.privacy.session import MaskSession, mapping_table
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
     add_chunks,
@@ -76,7 +78,8 @@ def format_hit(rank: int, hit: NodeWithScore, preview_chars: int | None = 120) -
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Two subcommands: `index` (PDFs -> store) and `search` (question -> hits)."""
+    """Subcommands: `index` (PDFs -> store), `search` (question -> hits) and
+    `mask` (preview what masking would send out)."""
     parser = argparse.ArgumentParser(prog="mcp_rag", description="Private semantic search over PDFs.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -95,7 +98,46 @@ def build_parser() -> argparse.ArgumentParser:
 
     for p in (index, search):
         p.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
+
+    preview = sub.add_parser("mask", help="preview what masking would send out (nothing is sent)")
+    source = preview.add_mutually_exclusive_group(required=True)
+    source.add_argument("text", nargs="?", help="text to mask")
+    source.add_argument("--pdf", type=Path, help="mask the text of this PDF instead")
+    preview.add_argument("--page", type=int, help="only this page of --pdf (1-based)")
+    add_mask_options(preview)
     return parser
+
+
+def add_mask_options(p: argparse.ArgumentParser) -> None:
+    """--config, --mask and --keep, shared by every command that masks."""
+    p.add_argument("--config", type=Path, help="masking rules file (default: ~/.config/mcp-rag/mask.toml)")
+    p.add_argument("--mask", action="append", default=[], metavar="TERM", help="also mask TERM (repeatable)")
+    p.add_argument("--keep", action="append", default=[], metavar="TERM", help="never mask TERM (repeatable)")
+
+
+def mask_session(args: argparse.Namespace) -> MaskSession:
+    """A session with the rules file plus this command's --mask/--keep."""
+    return MaskSession(load_rules(args.config).with_extras(mask=args.mask, keep=args.keep))
+
+
+def run_mask(args: argparse.Namespace) -> int:
+    """Print the masked text and, separately, what was hidden (local only)."""
+    session = mask_session(args)
+    if args.pdf is None:
+        masked = session.mask(args.text)
+    else:
+        pages = load_pdf(args.pdf)
+        if args.page is not None:
+            pages = [p for p in pages if p["page"] == args.page]
+            if not pages:
+                print(f"{args.pdf.name} has no page {args.page}.")
+                return 1
+        masked = "\n".join(f"--- {p['source']} p.{p['page']} ---\n{session.mask(p['text'])}" for p in pages)
+    print("=== What would be sent ===")
+    print(masked)
+    print("\n=== What was hidden (stays on this machine) ===")
+    print(mapping_table(session.mapping))
+    return 0
 
 
 def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:
@@ -180,6 +222,8 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
     args = build_parser().parse_args(argv)
     if args.command == "index":
         return run_index(args, embed_model)
+    if args.command == "mask":
+        return run_mask(args)
     return run_search(args, embed_model)
 
 
