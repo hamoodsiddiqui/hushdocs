@@ -1,20 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "mcp-rag"
-version = "0.1.0"
+version = "1.0.0"
+description = "Private local document search for coding agents: hybrid search, OCR, PII masking, local answers, over MCP"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["numpy", "pymupdf", "llama-index-core==0.14.26", "llama-index-embeddings-huggingface==0.9.0", "qdrant-client==1.20.0", "llama-index-vector-stores-qdrant==0.11.0", "presidio-analyzer==2.2.366", "spacy==3.8.21", "mcp==2.3.0", "fastembed==0.10.0", "rapidocr==3.10.1"]
+dependencies = [
+    "numpy",
+    "pymupdf",
+    "llama-index-core==0.14.26",
+    "llama-index-embeddings-huggingface==0.9.0",
+    "transformers==5.23.0",
+    "qdrant-client==1.20.0",
+    "llama-index-vector-stores-qdrant==0.11.0",
+    "presidio-analyzer==2.2.366",
+    "spacy==3.8.21",
+    "mcp==2.3.0",
+    "fastembed==0.10.0",
+    "rapidocr==3.10.1",
+]
 # Also needed (not on PyPI): python -m spacy download en_core_web_lg   (~400 MB, once)
+# Optional, recommended (better PII recall, see docs/pii-results.md); gliner
+# pins an older transformers but works with 5.23, so install without deps:
+#   pip install --no-deps gliner==0.2.30 && pip install sentencepiece
 
 [project.scripts]
 mcp-rag = "mcp_rag.search:main"
 
 [project.optional-dependencies]
-# Builder tools, not part of the product: pip install -e ".[dev]"
+# Tests and lint: pip install -e ".[dev]"
+dev = ["pytest==9.2.0", "ruff==0.17.7"]
 # Local vision model for OCR (--ocr qwen3-vl-2b) and figure descriptions.
 # torchvision must match your torch build, e.g. for CUDA 13.2:
 #   pip install --no-deps torchvision --index-url https://download.pytorch.org/whl/cu132
 vision = ["torchvision"]
 
+[tool.setuptools.packages.find]
+where = ["src"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
+markers = ["slow: needs downloaded models or a GPU (skipped in CI)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
