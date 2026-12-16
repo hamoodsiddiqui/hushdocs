@@ -180,7 +180,8 @@ def test_mask_hits_masks_text_keeps_source_page_score(monkeypatch):
 
 def test_search_masked_masks_question_and_hits(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(masking, "detect_pii", lambda text: [])
-    monkeypatch.setenv("HOME", str(tmp_path))
+    rules = tmp_path / "mask.toml"
+    rules.write_text("")  # no personal rules (HOME stays real: model caches live there)
     pdf = tmp_path / "deal.pdf"
     make_pdf(pdf, ["Acme Corp signed the deal."])
     store = str(tmp_path / "idx")
@@ -188,7 +189,8 @@ def test_search_masked_masks_question_and_hits(tmp_path, capsys, monkeypatch):
     capsys.readouterr()
 
     code = main(
-        ["search", "What did Acme Corp sign?", "--store", store, "--masked", "--mask", "Acme Corp", "--show-hidden"],
+        ["search", "What did Acme Corp sign?", "--store", store, "--masked", "--mask", "Acme Corp", "--show-hidden",
+         "--config", str(rules)],
         embed_model=FAKE,
     )
     out = capsys.readouterr().out

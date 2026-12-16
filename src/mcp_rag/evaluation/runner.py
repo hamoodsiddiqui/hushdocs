@@ -16,7 +16,8 @@ from llama_index.core.base.embeddings.base import BaseEmbedding
 
 from mcp_rag.evaluation.retrieval import EvalResult, Question, evaluate
 from mcp_rag.indexing import default_overlap, index_files
-from mcp_rag.retrieval.vector_store import open_store, query_store
+from mcp_rag.retrieval.sparse import make_sparse
+from mcp_rag.retrieval.vector_store import DEFAULT_ALPHA, open_store, query_store
 
 
 @dataclass
@@ -42,23 +43,27 @@ def run_setting(
     chunk_size: int,
     chunk_overlap: int | None = None,
     k: int = 5,
+    sparse: str | None = None,
+    alpha: float = DEFAULT_ALPHA,
 ) -> tuple[Row, EvalResult]:
     overlap = default_overlap(chunk_size) if chunk_overlap is None else chunk_overlap
     with tempfile.TemporaryDirectory(prefix="mcp-rag-eval-") as tmp:
         store_path = Path(tmp) / "qdrant"
         start = time.perf_counter()
-        report = index_files(pdfs, store_path, lambda: model, chunk_size, overlap)
+        report = index_files(pdfs, store_path, lambda: model, chunk_size, overlap, sparse=sparse)
         index_seconds = time.perf_counter() - start
 
-        with open_store(store_path) as store:
+        encoder = make_sparse(sparse, model)
+        with open_store(store_path, sparse=encoder) as store:
 
             def search(question: str, n: int):
-                return query_store(store, model.get_query_embedding(question), n)
+                return query_store(store, model.get_query_embedding(question), n, query_str=question, alpha=alpha)
 
             result = evaluate(questions, search, k)
 
+    mode = "dense" if sparse is None else f"hybrid {sparse} a={alpha:g}"
     row = Row(
-        setting=f"dense, chunk {chunk_size}/{overlap}",
+        setting=f"{mode}, chunk {chunk_size}/{overlap}",
         chunk_size=chunk_size,
         chunk_overlap=overlap,
         chunks=report.written,

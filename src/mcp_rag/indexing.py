@@ -18,7 +18,20 @@ from mcp_rag.embeddings.embedder import embed_chunks
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import PdfError, load_pdf
-from mcp_rag.retrieval.vector_store import add_chunks, delete_source, open_store, source_exists, source_hash
+from mcp_rag.retrieval.sparse import make_sparse
+from mcp_rag.retrieval.vector_store import (
+    INDEX_CONFIG,
+    add_chunks,
+    delete_source,
+    index_sparse_kind,
+    open_store,
+    source_exists,
+    source_hash,
+)
+
+# Search mode for NEW indexes ("bge-m3" / "bm25" = hybrid, None = dense).
+# Chosen from the eval numbers in docs/eval-results.md.
+DEFAULT_SPARSE: str | None = "bm25"
 
 # Logs say what happened (files, counts, timings), never document text.
 log = logging.getLogger(__name__)
@@ -99,6 +112,16 @@ def already_indexed(store_path: str | Path, paths: list[str | Path]) -> list[str
         return sorted({Path(p).name for p in paths if source_exists(store, Path(p).name)})
 
 
+def effective_sparse(store_path: str | Path, requested: str | None) -> str | None:
+    """An existing index keeps its own mode; only a new one uses `requested`."""
+    path = Path(store_path)
+    if (path / INDEX_CONFIG).is_file():
+        return index_sparse_kind(path)
+    if path.exists() and any(path.iterdir()):
+        return None  # index from before v0.6: dense only
+    return requested
+
+
 def index_files(
     paths: list[str | Path],
     store_path: str | Path,
@@ -106,6 +129,7 @@ def index_files(
     chunk_size: int = CHUNK_SIZE,
     chunk_overlap: int | None = None,
     overwrite: bool = False,
+    sparse: str | None = DEFAULT_SPARSE,
 ) -> IndexReport:
     """Embed `paths` and save them, following the same-name policy.
 
@@ -151,6 +175,7 @@ def index_files(
         pages += loaded
 
     chunks = chunk_documents(pages_to_documents(pages), chunk_size, overlap)
+    encoder = None
     hashes = {Path(p).name: file_hash(p) for p in paths}
     for chunk in chunks:
         chunk.metadata["file_hash"] = hashes[chunk.metadata["source"]]
@@ -159,7 +184,9 @@ def index_files(
                 excluded.append("file_hash")
     if chunks:
         start = time.perf_counter()
-        embed_chunks(chunks, get_model())
+        model = get_model()
+        embed_chunks(chunks, model)
+        encoder = make_sparse(effective_sparse(store_path, sparse), model)
         log.info("embedded %d chunks in %.1f s", len(chunks), time.perf_counter() - start)
     with_text = {c.metadata["source"] for c in chunks}
     report.indexed = sorted(with_text)
@@ -169,7 +196,7 @@ def index_files(
     if not chunks:
         return report
 
-    with open_store(store_path) as store:
+    with open_store(store_path, sparse=encoder) as store:
         report.removed = sum(delete_source(store, name) for name in report.replaced)
         report.written = add_chunks(store, chunks)
     log.info("wrote %d chunks, removed %d old ones", report.written, report.removed)

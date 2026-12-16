@@ -30,8 +30,10 @@ from mcp_rag.privacy.rules import load_rules
 from mcp_rag.privacy.masking import restore
 from mcp_rag.privacy.session import MaskSession, mapping_table
 from mcp_rag.privacy.store import forget, load_mapping
+from mcp_rag.retrieval.sparse import make_sparse
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
+    index_sparse_kind,
     open_store,
     query_store,
 )
@@ -73,6 +75,11 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument(
         "--overwrite", action="store_true", help="replace files whose name is already indexed"
     )
+    index.add_argument(
+        "--sparse",
+        choices=["bge-m3", "bm25", "none"],
+        help="search mode of a NEW index: hybrid with these sparse vectors, or dense only (none)",
+    )
 
     search = sub.add_parser("search", help="search the saved index (fast)")
     search.add_argument("question")
@@ -108,6 +115,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--pdfs", type=Path, nargs="*", help="evaluate these PDFs instead of building the corpus")
     ev.add_argument("--questions", type=Path, default=Path("eval/questions.jsonl"))
     ev.add_argument("--chunk-sizes", default="1024", help="comma-separated, e.g. 128,256,512,1024")
+    ev.add_argument("--sparse", default="none", help="comma-separated: none (dense), bge-m3, bm25")
+    ev.add_argument("--alphas", default="0.5", help="hybrid fusion weights of the dense side, e.g. 0.3,0.5,0.7")
     ev.add_argument("-k", type=int, default=5, help="hits per question")
     ev.add_argument("--out", type=Path, help="also write the results as JSON")
 
@@ -131,7 +140,12 @@ def run_eval(args: argparse.Namespace, embed_model: BaseEmbedding | None = None)
     model = embed_model or get_embed_model()
     with tempfile.TemporaryDirectory(prefix="mcp-rag-corpus-") as tmp:
         pdfs = args.pdfs or build_corpus(args.corpus, tmp)
-        runs = [run_setting(pdfs, questions, model, size, k=args.k) for size in sizes]
+        runs = []
+        for size in sizes:
+            for kind in [k.strip() for k in args.sparse.split(",") if k.strip()]:
+                sparse = None if kind == "none" else kind
+                for alpha in [float(a) for a in args.alphas.split(",")] if sparse else [0.5]:
+                    runs.append(run_setting(pdfs, questions, model, size, k=args.k, sparse=sparse, alpha=alpha))
     rows = [row for row, _ in runs]
     print(f"{len(questions)} questions, {len(pdfs)} documents, k={args.k}\n")
     print(markdown_table(rows))
@@ -230,6 +244,13 @@ def run_mask(args: argparse.Namespace) -> int:
     return 0
 
 
+def sparse_option(args: argparse.Namespace) -> dict:
+    """index_files(sparse=...) from --sparse; nothing when not given (default)."""
+    if getattr(args, "sparse", None) is None:
+        return {}
+    return {"sparse": None if args.sparse == "none" else args.sparse}
+
+
 def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:
     """Embed the PDFs and save them to the store (see `index_files`).
 
@@ -243,6 +264,7 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         args.chunk_size,
         args.chunk_overlap,
         args.overwrite,
+        **sparse_option(args),
     )
     if report.duplicates:
         print(f"Same file name given twice: {', '.join(report.duplicates)}. Rename one and run again.")
@@ -282,8 +304,9 @@ def run_search(args: argparse.Namespace, embed_model: BaseEmbedding | None = Non
         return 1
 
     model = embed_model or get_embed_model()
-    with open_store(args.store) as store:
-        hits = query_store(store, model.get_query_embedding(args.question), args.k)
+    encoder = make_sparse(index_sparse_kind(args.store), model)
+    with open_store(args.store, sparse=encoder) as store:
+        hits = query_store(store, model.get_query_embedding(args.question), args.k, query_str=args.question)
     if not hits:
         print(f"The index at {args.store} is empty. Run `index` on some PDFs first.")
         return 1

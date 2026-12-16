@@ -7,15 +7,18 @@ Qdrant runs *embedded*: inside this Python process, saving to a folder.
 No server, no Docker, no network port.
 """
 
+import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from llama_index.core.schema import NodeWithScore, TextNode
-from llama_index.core.vector_stores.types import VectorStoreQuery
+from llama_index.core.vector_stores.types import VectorStoreQuery, VectorStoreQueryMode
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient, models
+
+from mcp_rag.retrieval.sparse import SparseEncoder
 
 # The readable ID is kept in metadata under this key.
 CHUNK_ID_KEY = "chunk_id"
@@ -23,6 +26,16 @@ CHUNK_ID_KEY = "chunk_id"
 # Where the index lives on disk (gitignored) and the collection name.
 DEFAULT_INDEX_PATH = Path("data/index/qdrant")
 COLLECTION = "chunks"
+
+# Per-index settings, saved in the index folder when the index is created:
+# {"sparse": "bge-m3"} for hybrid search, {"sparse": null} for dense only.
+# Indexes from before v0.6 have no file and are dense only.
+INDEX_CONFIG = "mcp_rag_index.json"
+
+# Hybrid search: how many candidates each side (dense, sparse) contributes
+# before fusion, and the default weight of the dense side.
+HYBRID_CANDIDATES = 20
+DEFAULT_ALPHA = 0.5
 
 
 def point_id(chunk_id: str) -> str:
@@ -56,24 +69,60 @@ def to_qdrant_nodes(chunks: list[TextNode]) -> list[TextNode]:
     return nodes
 
 
+def index_sparse_kind(path: str | Path) -> str | None:
+    """The index's sparse encoder ("bge-m3", "bm25") or None for dense only."""
+    file = Path(path) / INDEX_CONFIG
+    if not file.is_file():
+        return None
+    return json.loads(file.read_text(encoding="utf-8")).get("sparse")
+
+
+def _needs_encoder(texts: list[str]):
+    raise RuntimeError("this index uses hybrid search: open it with its sparse encoder")
+
+
 @contextmanager
 def open_store(
-    path: str | Path = DEFAULT_INDEX_PATH, collection: str = COLLECTION
+    path: str | Path = DEFAULT_INDEX_PATH,
+    collection: str = COLLECTION,
+    sparse: SparseEncoder | None = None,
 ) -> Iterator[QdrantVectorStore]:
     """Open the on-disk Qdrant index; always closed when the block ends.
 
         with open_store() as store:
             add_chunks(store, chunks)
 
-    Embedded Qdrant locks the folder: a second open of the same path, while
-    this one is open, raises RuntimeError. Closing in `finally` releases
-    the lock even if the block fails.
+    - `sparse`: the encoder for hybrid search. A *new* index created with
+      an encoder becomes hybrid and records its kind in INDEX_CONFIG; an
+      existing index keeps the mode it was created with (a different
+      encoder raises ValueError). Listing, counting and deleting work
+      without an encoder.
+    - Embedded Qdrant locks the folder: a second open of the same path,
+      while this one is open, raises RuntimeError. Closing in `finally`
+      releases the lock even if the block fails.
     """
+    path = Path(path)
     client = QdrantClient(path=str(path))
     try:
+        kind = index_sparse_kind(path)
+        if kind is None and sparse is not None and not client.collection_exists(collection):
+            kind = sparse.name  # new index: hybrid from the start
+            (path / INDEX_CONFIG).write_text(json.dumps({"sparse": kind}), encoding="utf-8")
+        if sparse is not None and kind is not None and sparse.name != kind:
+            raise ValueError(f"index at {path} uses {kind!r} sparse vectors, not {sparse.name!r}")
+
+        options: dict = {}
+        if kind is not None:
+            needs_idf = sparse.needs_idf if sparse is not None else kind == "bm25"
+            options = {
+                "enable_hybrid": True,
+                "sparse_doc_fn": sparse.encode_documents if sparse else _needs_encoder,
+                "sparse_query_fn": sparse.encode_queries if sparse else _needs_encoder,
+                "sparse_config": models.SparseVectorParams(modifier=models.Modifier.IDF if needs_idf else None),
+            }
         # index_doc_id=False: the payload index it would build has no
         # effect in embedded mode (Qdrant warns about it).
-        yield QdrantVectorStore(collection_name=collection, client=client, index_doc_id=False)
+        yield QdrantVectorStore(collection_name=collection, client=client, index_doc_id=False, **options)
     finally:
         client.close()
 
@@ -127,10 +176,18 @@ def delete_source(store: QdrantVectorStore, source: str) -> int:
 
 
 def query_store(
-    store: QdrantVectorStore, query_embedding: list[float], k: int = 3
+    store: QdrantVectorStore,
+    query_embedding: list[float],
+    k: int = 3,
+    query_str: str | None = None,
+    alpha: float = DEFAULT_ALPHA,
 ) -> list[NodeWithScore]:
-    """The `k` stored chunks most similar to `query_embedding`, best first.
+    """The `k` stored chunks most similar to the query, best first.
 
+    - Dense index, or no `query_str`: cosine similarity of the vectors.
+    - Hybrid index with `query_str`: the best HYBRID_CANDIDATES chunks by
+      dense and by sparse score are fused (relative score fusion: each
+      side scaled to 0..1, then alpha * dense + (1 - alpha) * sparse).
     Same output type as the v0.1 NumPy `top_k`, so callers don't change.
     An index with nothing added yet returns [] instead of an error.
     """
@@ -138,8 +195,24 @@ def query_store(
         raise ValueError("k must be at least 1")
     if not store.client.collection_exists(store.collection_name):
         return []
-    result = store.query(VectorStoreQuery(query_embedding=query_embedding, similarity_top_k=k))
-    return [NodeWithScore(node=n, score=s) for n, s in zip(result.nodes, result.similarities)]
+    if store.enable_hybrid and query_str is not None:
+        candidates = max(k, HYBRID_CANDIDATES)
+        query = VectorStoreQuery(
+            query_embedding=query_embedding,
+            query_str=query_str,
+            similarity_top_k=candidates,
+            sparse_top_k=candidates,
+            hybrid_top_k=k,
+            alpha=alpha,
+            mode=VectorStoreQueryMode.HYBRID,
+        )
+    else:
+        query = VectorStoreQuery(query_embedding=query_embedding, similarity_top_k=k)
+    result = store.query(query)
+    if result.nodes is None:
+        return []
+    hits = [NodeWithScore(node=n, score=s) for n, s in zip(result.nodes, result.similarities)]
+    return hits[:k]  # LlamaIndex's fusion can return more than hybrid_top_k
 
 
 def list_sources(store: QdrantVectorStore) -> list[dict]:

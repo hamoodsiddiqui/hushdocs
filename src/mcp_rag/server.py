@@ -37,7 +37,8 @@ from mcp_rag.indexing import already_indexed, index_files, unchanged_files
 from mcp_rag.privacy.rules import MaskRules
 from mcp_rag.privacy.session import MaskSession
 from mcp_rag.privacy.store import new_session_id, save_mapping
-from mcp_rag.retrieval.vector_store import list_sources, open_store, query_store
+from mcp_rag.retrieval.sparse import make_sparse
+from mcp_rag.retrieval.vector_store import index_sparse_kind, list_sources, open_store, query_store
 
 ALLOWED_DIRS_ENV = "MCP_RAG_ALLOWED_DIRS"
 
@@ -121,6 +122,15 @@ class ServerState:
             self._model = self._get_model()
         return self._model
 
+    def sparse(self):
+        """The index's sparse encoder (hybrid search), built once; None if dense."""
+        kind = index_sparse_kind(self.store_path)
+        if kind is None:
+            return None
+        if getattr(self, "_sparse", None) is None or self._sparse.name != kind:
+            self._sparse = make_sparse(kind, self.model())
+        return self._sparse
+
     def masking(self, keep: list[str]) -> MaskSession:
         """A masking session continuing this server's mapping, plus `keep`."""
         return MaskSession(self.rules.with_extras(keep=keep), mapping=self.mapping)
@@ -178,8 +188,8 @@ def build_server(state: ServerState) -> MCPServer:
         if not state.store_path.exists():
             raise ToolError("No documents are indexed yet. Use index_document first.")
         start = time.perf_counter()
-        with open_store(state.store_path) as store:
-            hits = query_store(store, state.model().get_query_embedding(question), k)
+        with open_store(state.store_path, sparse=state.sparse()) as store:
+            hits = query_store(store, state.model().get_query_embedding(question), k, query_str=question)
         session = state.masking(keep or [])
         passages = [
             Passage(

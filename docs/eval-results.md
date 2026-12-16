@@ -46,6 +46,41 @@ Resources for the whole 4-setting run: peak RAM 4.6 GB, peak GPU 1.2 GB
 and a reranker on top (a reranker reads whole chunks, which changes the
 trade-off). Chunk size is re-tested there.
 
+## v0.6: hybrid search (dense + sparse, relative score fusion)
+
+2026-12-16, `mcp-rag eval --chunk-sizes 256,1024 --sparse none,bge-m3,bm25 --alphas 0.3,0.5,0.7`
+(alpha = weight of the dense side after both sides are scaled to 0..1):
+
+| setting | chunks | recall@1 | recall@3 | recall@5 | MRR | query ms p50 |
+|---|---|---|---|---|---|---|
+| dense, chunk 256/51 | 22 | 0.698 | 1.000 | 1.000 | 0.837 | 9 |
+| hybrid bge-m3 a=0.3, chunk 256/51 | 22 | 0.674 | 0.953 | 1.000 | 0.818 | 18 |
+| hybrid bge-m3 a=0.5, chunk 256/51 | 22 | 0.744 | 0.977 | 1.000 | 0.859 | 18 |
+| hybrid bge-m3 a=0.7, chunk 256/51 | 22 | 0.744 | 0.977 | 1.000 | 0.859 | 18 |
+| hybrid bm25 a=0.3, chunk 256/51 | 22 | 0.860 | 1.000 | 1.000 | 0.930 | 10 |
+| **hybrid bm25 a=0.5, chunk 256/51** | 22 | **0.907** | 1.000 | 1.000 | **0.950** | 10 |
+| hybrid bm25 a=0.7, chunk 256/51 | 22 | 0.884 | 1.000 | 1.000 | 0.938 | 10 |
+| dense, chunk 1024/200 | 18 | 0.698 | 1.000 | 1.000 | 0.833 | 9 |
+| hybrid bge-m3 a=0.7, chunk 1024/200 | 18 | 0.721 | 0.977 | 1.000 | 0.847 | 18 |
+| hybrid bm25 a=0.3, chunk 1024/200 | 18 | 0.884 | 1.000 | 1.000 | 0.942 | 10 |
+| **hybrid bm25 a=0.5, chunk 1024/200** | 18 | **0.907** | 1.000 | 1.000 | **0.950** | 10 |
+| hybrid bm25 a=0.7, chunk 1024/200 | 18 | 0.884 | 1.000 | 1.000 | 0.938 | 10 |
+
+(bge-m3 a=0.3/0.5 at 1024: 0.698 / 0.698 recall@1.)
+
+**Reading it:**
+- **BM25 hybrid: +21 points recall@1** (0.698 → 0.907), MRR 0.833 → 0.950,
+  for about +1 ms per query. Its IDF part rewards rare words: company
+  names (Northwind vs Harbor), form codes (EXP-7 vs HX-2), contract
+  numbers. Exactly what separates the confusable documents.
+- bge-m3's learned sparse weights help much less (+5 points at best) and
+  double query time (a second pass through the 568M-parameter model).
+- alpha 0.5 (equal weight) is best for BM25 at both chunk sizes.
+
+**Decision:** new indexes are **hybrid BM25, alpha 0.5** (`DEFAULT_SPARSE =
+"bm25"`). `--sparse none` / `bge-m3` stay available. Indexes created
+before v0.6 stay dense until rebuilt.
+
 ## Limits of this evaluation
 
 - Small (43 questions): one question = 2.3 points. Differences under ~5
