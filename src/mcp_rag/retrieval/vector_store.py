@@ -165,3 +165,14 @@ def list_sources(store: QdrantVectorStore) -> list[dict]:
         if offset is None:
             break
     return [{**e, "pages": sorted(e["pages"])} for _, e in sorted(stats.items())]
+
+
+def source_hash(store: QdrantVectorStore, source: str) -> str | None:
+    """The `file_hash` stored with the file's chunks, or None (not indexed,
+    or indexed before hashes were stored)."""
+    if not store.client.collection_exists(store.collection_name):
+        return None
+    points, _ = store.client.scroll(
+        store.collection_name, scroll_filter=_source_filter(source), limit=1, with_payload=["file_hash"]
+    )
+    return points[0].payload.get("file_hash") if points else None

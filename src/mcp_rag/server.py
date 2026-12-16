@@ -33,7 +33,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 
-from mcp_rag.indexing import already_indexed, index_files
+from mcp_rag.indexing import already_indexed, index_files, unchanged_files
 from mcp_rag.privacy.rules import MaskRules
 from mcp_rag.privacy.session import MaskSession
 from mcp_rag.privacy.store import new_session_id, save_mapping
@@ -83,7 +83,7 @@ class DocumentList(BaseModel):
 
 
 class IndexResult(BaseModel):
-    status: str  # indexed | replaced | already_indexed | declined | no_text
+    status: str  # indexed | replaced | unchanged | already_indexed | declined | no_text
     file: str
     message: str
     chunks_written: int = 0
@@ -213,11 +213,14 @@ def build_server(state: ServerState) -> MCPServer:
         raise ToolError(f"{source} is not indexed. See list_documents.")
 
     def confirm_replace(path: str, overwrite: bool, ctx: Context) -> Any:
+        # Identical content needs no question: index_files will skip it.
         """Ask the user (MCP elicitation) before replacing an indexed file,
         when the client supports it. A yes/no is safe to ask this way; secret
         terms never are (an agent client may answer forms itself)."""
         name = Path(path).name
         if overwrite or not already_indexed(state.store_path, [path]):
+            return "go"
+        if Path(path).is_file() and unchanged_files(state.store_path, [path]):
             return "go"
         caps = ctx.client_capabilities
         if caps is None or caps.elicitation is None:
@@ -249,6 +252,8 @@ def build_server(state: ServerState) -> MCPServer:
         report = index_files([pdf], state.store_path, state.model, overwrite=True)
         if report.failed:
             raise ToolError(report.failed[pdf.name])
+        if report.unchanged:
+            return IndexResult(status="unchanged", file=pdf.name, message=f"{pdf.name} is already indexed with the same content.")
         if not report.indexed:
             return IndexResult(status="no_text", file=pdf.name, message="No extractable text (scanned PDF?).")
         status = "replaced" if report.replaced else "indexed"

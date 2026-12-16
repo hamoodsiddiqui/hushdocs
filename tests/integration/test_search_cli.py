@@ -53,6 +53,7 @@ def test_indexing_same_name_again_is_refused_and_changes_nothing(tmp_path, capsy
     store = str(tmp_path / "index")
     main(["index", pdf, "--store", store], embed_model=FAKE)
     capsys.readouterr()
+    make_pdf(tmp_path / "a.pdf", ["one, edited", "two"])  # same name, new content
 
     # embed_model=None: would load bge-m3 if reached, so refusal is before the model
     code = main(["index", pdf, "--store", store])
@@ -287,3 +288,16 @@ def test_index_then_search_finds_right_page(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "handbook.pdf p.2" in out
+
+
+def test_reindexing_identical_file_is_skipped_as_unchanged(tmp_path, capsys):
+    pdf = make_pdf(tmp_path / "a.pdf", ["one", "two"])
+    store = str(tmp_path / "index")
+    main(["index", pdf, "--store", store], embed_model=FAKE)
+    capsys.readouterr()
+
+    code = main(["index", pdf, "--store", store])  # no model needed: nothing to embed
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Unchanged, already indexed: a.pdf." in out and stored_count(store) == 2

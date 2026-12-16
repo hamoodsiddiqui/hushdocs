@@ -4,6 +4,7 @@ Returns an `IndexReport` instead of printing, so the CLI can print it and
 the MCP server can return it as structured data.
 """
 
+import hashlib
 import logging
 import time
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from mcp_rag.embeddings.embedder import embed_chunks
 from mcp_rag.ingestion.chunking import CHUNK_OVERLAP, CHUNK_SIZE, chunk_documents
 from mcp_rag.ingestion.documents import pages_to_documents
 from mcp_rag.ingestion.pdf_loader import PdfError, load_pdf
-from mcp_rag.retrieval.vector_store import add_chunks, delete_source, open_store, source_exists
+from mcp_rag.retrieval.vector_store import add_chunks, delete_source, open_store, source_exists, source_hash
 
 # Logs say what happened (files, counts, timings), never document text.
 log = logging.getLogger(__name__)
@@ -34,12 +35,13 @@ class IndexReport:
     kept_old: list[str] = field(default_factory=list)  # new version had no text
     no_text: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)  # file name -> why it was skipped
+    unchanged: list[str] = field(default_factory=list)  # same content already indexed: nothing to do
     written: int = 0  # chunks written
     removed: int = 0  # old chunks deleted
 
     @property
     def ok(self) -> bool:
-        return not self.duplicates and not self.refused and bool(self.indexed)
+        return not self.duplicates and not self.refused and bool(self.indexed or self.unchanged)
 
 
 def default_overlap(chunk_size: int) -> int:
@@ -69,6 +71,23 @@ def duplicate_names(paths: list[str | Path]) -> list[str]:
     return sorted({n for n in names if names.count(n) > 1})
 
 
+def file_hash(path: str | Path) -> str:
+    """SHA-256 of the file's bytes: same hash = same content."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def unchanged_files(store_path: str | Path, paths: list[str | Path]) -> list[str]:
+    """Names in `paths` whose indexed version has exactly the same content."""
+    if not Path(store_path).exists():
+        return []
+    with open_store(store_path) as store:
+        return sorted(Path(p).name for p in paths if source_hash(store, Path(p).name) == file_hash(p))
+
+
 def already_indexed(store_path: str | Path, paths: list[str | Path]) -> list[str]:
     """File names from `paths` that already have chunks in the index.
 
@@ -93,6 +112,8 @@ def index_files(
     - Missing files raise FileNotFoundError before the slow model load.
     - A file that isn't a readable PDF is skipped and listed in
       `report.failed` with the reason; the others are still indexed.
+    - A file whose exact content (SHA-256) is already indexed is skipped
+      as `unchanged`: no re-embedding, no overwrite question.
     - A name given twice, or already indexed without `overwrite`, stops
       everything (nothing is written).
     - With `overwrite`, a file's old chunks are deleted only after the new
@@ -106,6 +127,12 @@ def index_files(
     report = IndexReport(duplicates=duplicate_names(paths))
     if report.duplicates:
         return report
+    report.unchanged = unchanged_files(store_path, paths)
+    if report.unchanged:  # identical content is already indexed: skip, no question asked
+        log.info("unchanged, skipped: %s", ", ".join(report.unchanged))
+        paths = [p for p in paths if Path(p).name not in report.unchanged]
+        if not paths:
+            return report
     clashes = already_indexed(store_path, paths)
     if clashes and not overwrite:
         report.refused = clashes
@@ -124,6 +151,12 @@ def index_files(
         pages += loaded
 
     chunks = chunk_documents(pages_to_documents(pages), chunk_size, overlap)
+    hashes = {Path(p).name: file_hash(p) for p in paths}
+    for chunk in chunks:
+        chunk.metadata["file_hash"] = hashes[chunk.metadata["source"]]
+        for excluded in (chunk.excluded_embed_metadata_keys, chunk.excluded_llm_metadata_keys):
+            if "file_hash" not in excluded:  # bookkeeping, not content
+                excluded.append("file_hash")
     if chunks:
         start = time.perf_counter()
         embed_chunks(chunks, get_model())

@@ -255,6 +255,10 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
         return 1
     for name, reason in report.failed.items():
         print(f"Skipped {name}: {reason}")
+    if report.unchanged:
+        print(f"Unchanged, already indexed: {', '.join(report.unchanged)}.")
+        if not report.indexed and not report.failed:
+            return 0
     if not report.indexed:
         if report.no_text or not report.failed:
             print("No extractable text found (scanned PDF? OCR comes in v0.7).")

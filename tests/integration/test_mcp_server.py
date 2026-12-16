@@ -99,10 +99,27 @@ def test_list_and_metadata(env):
     assert call(server, "get_document_metadata", {"source": "x.pdf"}).is_error
 
 
+def edit(pdf):
+    d = pymupdf.open()
+    d.new_page().insert_text((72, 72), "Updated CV text.")
+    d.save(pdf)
+
+
+def test_reindex_identical_file_is_unchanged(env):
+    state, pdf = env
+    server = build_server(state)
+    call(server, "index_document", {"path": str(pdf)})
+
+    r = call(server, "index_document", {"path": str(pdf)}, elicitation_callback=None)
+
+    assert r.structured_content["status"] == "unchanged"
+
+
 def test_reindex_without_elicitation_returns_structured_status(env):
     state, pdf = env
     server = build_server(state)
     call(server, "index_document", {"path": str(pdf)})
+    edit(pdf)
 
     r = call(server, "index_document", {"path": str(pdf)})
     assert r.structured_content["status"] == "already_indexed"
@@ -116,6 +133,7 @@ def test_reindex_asks_the_user_when_client_supports_elicitation(env, answer, sta
     state, pdf = env
     server = build_server(state)
     call(server, "index_document", {"path": str(pdf)})
+    edit(pdf)
     asked = []
 
     async def user(context, params):
