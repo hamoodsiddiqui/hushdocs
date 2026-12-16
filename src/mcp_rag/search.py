@@ -26,9 +26,9 @@ from mcp_rag.indexing import (  # noqa: F401  (re-exported for older imports and
     index_pdfs,
     low_text_note,
 )
+from mcp_rag.generation.llm import DEFAULT_LLM, LLMS
 from mcp_rag.ingestion.chunking import CHUNK_SIZE
 from mcp_rag.ingestion.ocr import OCR_ENGINES
-from mcp_rag.vision import VLMS
 from mcp_rag.ingestion.pdf_loader import load_pdf
 from mcp_rag.privacy.masking import restore
 from mcp_rag.privacy.review import review
@@ -37,6 +37,7 @@ from mcp_rag.privacy.session import MaskSession, mapping_table
 from mcp_rag.privacy.store import forget, load_mapping
 from mcp_rag.retrieval.pipeline import search_index
 from mcp_rag.retrieval.sparse import make_sparse
+from mcp_rag.vision import VLMS
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
     index_sparse_kind,
@@ -111,7 +112,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_mask_options(search)
 
-    for p in (index, search):
+    ask = sub.add_parser("ask", help="answer a question from your documents with a local LLM, with citations")
+    ask.add_argument("question")
+    ask.add_argument("-k", type=int, default=5, help="passages given to the model")
+    ask.add_argument("--llm", choices=sorted(LLMS), help=f"local model (default {DEFAULT_LLM}; MCP_RAG_LLM_URL wins)")
+    ask.add_argument("--show-passages", action="store_true", help="also print the passages the answer used")
+
+    for p in (index, search, ask):
         p.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
 
     preview = sub.add_parser("mask", help="preview what masking would send out (nothing is sent)")
@@ -147,7 +154,6 @@ def build_parser() -> argparse.ArgumentParser:
     evp.add_argument("--docs", type=int, default=500, help="number of documents")
     evp.add_argument("--skip", type=int, default=500, help="skip the first N (used for tuning)")
     evp.add_argument("--detectors", default="v0.3,presidio", help="comma-separated: v0.3, presidio, gliner, presidio+gliner")
-
 
     serve = sub.add_parser("serve", help="run the MCP server over stdio (for Claude Code, Cursor, ...)")
     serve.add_argument("--store", type=Path, default=DEFAULT_INDEX_PATH, help="index folder")
@@ -438,6 +444,34 @@ def run_search(args: argparse.Namespace, embed_model: BaseEmbedding | None = Non
     return 0
 
 
+def run_ask(args: argparse.Namespace, embed_model: BaseEmbedding | None = None, llm=None) -> int:
+    """Search, then let a local LLM answer from the real passages (this
+    machine only, so nothing needs masking) and print its sources."""
+    from mcp_rag.generation.answer import answer_question
+    from mcp_rag.generation.llm import make_llm
+
+    if not Path(args.store).exists():
+        print(f"No index at {args.store}. Run `index` on some PDFs first.")
+        return 1
+    model = embed_model or get_embed_model()
+    with open_store(args.store, sparse=make_sparse(index_sparse_kind(args.store), model)) as store:
+        hits = search_index(store, model, args.question, args.k)
+    if not hits:
+        print(f"The index at {args.store} is empty. Run `index` on some PDFs first.")
+        return 1
+    answer = answer_question(args.question, hits, llm or make_llm(args.llm))
+    print(answer.text)
+    if answer.citations:
+        print("\nSources:")
+        for c in answer.citations:
+            print(f"  [{c.number}] {c.source}, page {c.page}")
+    if args.show_passages:
+        print("\nPassages given to the model:")
+        for rank, hit in enumerate(hits, start=1):
+            print(format_hit(rank, hit, None))
+    return 0
+
+
 def mask_hits(hits: list[NodeWithScore], session: MaskSession) -> list[NodeWithScore]:
     """Copies of `hits` whose text is masked with the shared `session`.
 
@@ -466,6 +500,8 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
         return run_forget(args)
     if args.command == "serve":
         return run_serve(args)
+    if args.command == "ask":
+        return run_ask(args, embed_model)
     if args.command == "eval-pii":
         return run_eval_pii(args)
     if args.command == "eval":

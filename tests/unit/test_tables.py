@@ -83,8 +83,6 @@ def test_row_integrity_helpers():
 
 
 def test_row_integrity_on_real_corpus_pdf(tmp_path):
-    from pathlib import Path
-
     from mcp_rag.evaluation.corpus import build_pdf
     from mcp_rag.evaluation.layout import row_integrity
 

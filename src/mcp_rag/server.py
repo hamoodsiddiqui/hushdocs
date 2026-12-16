@@ -10,6 +10,8 @@ back into the agent's answer on the user's machine.
 
 Tools:
 - search_documents(question, k, keep): masked passages with source/page.
+- ask_documents(question, k, keep): a short answer from a LOCAL model
+  (v0.9), masked, with [n] citations; the real text never leaves.
 - list_documents(): indexed files with chunk and page counts.
 - get_document_metadata(source): one file's chunk and page counts.
 - index_document(path, overwrite): add a PDF; asks before replacing.
@@ -50,7 +52,9 @@ log = logging.getLogger(__name__)
 INSTRUCTIONS = """Searches the user's private local documents (PDFs).
 Results are masked: placeholders like <PERSON_1> or <EMAIL_ADDRESS_2> stand for
 real values that stay on the user's machine. Use the placeholders as-is in your
-answer and never guess what they hide. Cite results as "file.pdf p.N". You may put
+answer and never guess what they hide. Cite results as "file.pdf p.N".
+ask_documents returns a short answer written by a local model (also masked), with
+citations; search_documents returns the passages. You may put
 placeholders from earlier results in a question ("Where did <PERSON_1> study?"):
 they are resolved locally. If the user says a masked value is fine to show (e.g.
 a book's author), pass it in `keep`.
@@ -73,6 +77,20 @@ class Passage(BaseModel):
 class SearchResult(BaseModel):
     question_as_sent: str
     passages: list[Passage]
+    note: str = MASK_NOTE
+
+
+class CitationInfo(BaseModel):
+    number: int  # the [n] in the answer
+    source: str
+    page: int
+
+
+class AnswerResult(BaseModel):
+    question_as_sent: str
+    answer: str  # written by a local model, then masked
+    citations: list[CitationInfo]
+    model: str
     note: str = MASK_NOTE
 
 
@@ -110,10 +128,13 @@ class ServerState:
         get_model: Callable[[], BaseEmbedding] | None = None,
         allowed_dirs: list[Path] | None = None,
         rerank: str | None = None,
+        get_llm: Callable[[], Any] | None = None,
     ):
         self.store_path = Path(store_path)
         self.rerank = rerank  # reranker name (off by default: see docs/eval-results.md)
         self._reranker = None
+        self._get_llm = get_llm  # default: make_llm() (MCP_RAG_LLM / MCP_RAG_LLM_URL)
+        self._llm = None
         self.rules = rules or MaskRules()
         self._get_model = get_model
         self._model: BaseEmbedding | None = None
@@ -147,6 +168,16 @@ class ServerState:
 
             self._reranker = Reranker(self.rerank)
         return self._reranker
+
+    def llm(self):
+        """The local answer model, loaded on the first ask_documents call."""
+        if self._llm is None:
+            if self._get_llm is None:
+                from mcp_rag.generation.llm import make_llm
+
+                self._get_llm = make_llm
+            self._llm = self._get_llm()
+        return self._llm
 
     def masking(self, keep: list[str]) -> MaskSession:
         """A masking session continuing this server's mapping, plus `keep`."""
@@ -222,6 +253,39 @@ def build_server(state: ServerState) -> MCPServer:
         result = SearchResult(question_as_sent=session.mask(real_question), passages=passages)
         state.remember(session)
         log.info("search_documents: k=%d, %d passages, %.0f ms", k, len(passages), (time.perf_counter() - start) * 1000)
+        return result
+
+    @server.tool(annotations=read_only)
+    def ask_documents(question: str, k: int = 5, keep: list[str] | None = None) -> AnswerResult:
+        """Answer a question from the user's documents with a LOCAL language
+        model: it reads the real passages on this machine, and only its short
+        answer (masked) and [n] citations (file, page) come back. Slower than
+        search_documents (seconds, first call loads the model); use
+        search_documents when you need the passages themselves."""
+        if not 1 <= k <= 10:
+            raise ToolError("k must be between 1 and 10")
+        if not state.store_path.exists():
+            raise ToolError("No documents are indexed yet. Use index_document first.")
+        from mcp_rag.generation.answer import answer_question
+
+        start = time.perf_counter()
+        session = state.masking(keep or [])
+        real_question = session.restore(question)
+        with open_store(state.store_path, sparse=state.sparse()) as store:
+            hits = search_index(store, state.model(), real_question, k, reranker=state.reranker())
+        try:
+            llm = state.llm()
+        except (OSError, ValueError) as err:  # model missing / remote URL refused: say how to fix it
+            raise ToolError(f"The local answer model is not available: {err}") from None
+        answer = answer_question(real_question, hits, llm)
+        result = AnswerResult(
+            question_as_sent=session.mask(real_question),
+            answer=session.mask(answer.text),
+            citations=[CitationInfo(number=c.number, source=c.source, page=c.page) for c in answer.citations],
+            model=llm.name,
+        )
+        state.remember(session)
+        log.info("ask_documents: k=%d, %d citations, %.0f ms", k, len(result.citations), (time.perf_counter() - start) * 1000)
         return result
 
     @server.tool(annotations=read_only)

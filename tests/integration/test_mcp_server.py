@@ -48,7 +48,9 @@ def test_tools_are_listed_without_mask_parameter(env):
             return {t.name: t for t in (await c.list_tools()).tools}
 
     tools = anyio.run(go)
-    assert set(tools) == {"search_documents", "list_documents", "get_document_metadata", "index_document"}
+    assert set(tools) == {
+        "search_documents", "ask_documents", "list_documents", "get_document_metadata", "index_document"
+    }
     assert "mask" not in tools["search_documents"].input_schema["properties"]
     assert set(tools["index_document"].input_schema["properties"]) == {"path", "overwrite"}
 
@@ -218,3 +220,51 @@ def test_placeholders_in_a_question_are_resolved_locally(env, monkeypatch):
 
     assert searched == ["What email does Jane Doe use?"]  # the search used the real name, on this machine
     assert r.structured_content["question_as_sent"] == "What email does <PERSON_1> use?"  # the agent never sees it
+
+
+class EchoLlm:
+    """Answers with the first passage's text: shows what masking does to an answer."""
+
+    name = "echo"
+
+    def __init__(self):
+        self.prompts = []
+
+    def chat(self, messages, max_new_tokens=300):
+        self.prompts.append(messages[-1]["content"])
+        return "Jane Doe works at Acme Corp, email jane.doe@example.com [1]. See also [9]."
+
+
+def test_ask_documents_answers_locally_and_masks_the_answer(env):
+    state, pdf = env
+    llm = EchoLlm()
+    state._get_llm = lambda: llm
+    server = build_server(state)
+    call(server, "index_document", {"path": str(pdf)})
+    call(server, "search_documents", {"question": "Where does Jane Doe work?", "k": 2})
+
+    r = call(server, "ask_documents", {"question": "Where does <PERSON_1> work?", "k": 2})
+    data = r.structured_content
+
+    assert not r.is_error and data["model"] == "echo"
+    assert "Jane Doe" in llm.prompts[0]  # the local model read the real text and real name
+    for secret in ("Jane Doe", "Acme Corp", "jane.doe@example.com"):
+        assert secret not in data["answer"] and secret not in data["question_as_sent"]
+    assert "<PERSON_1>" in data["answer"]  # same placeholder as in earlier results
+    assert [c["number"] for c in data["citations"]] == [1]  # [9] named no passage: dropped
+    assert data["citations"][0]["source"] == "cv.pdf"
+
+
+def test_ask_documents_explains_a_missing_model(env):
+    state, pdf = env
+
+    def missing():
+        raise OSError("Model 'Qwen/x' is not downloaded yet")
+
+    state._get_llm = missing
+    server = build_server(state)
+    call(server, "index_document", {"path": str(pdf)})
+
+    r = call(server, "ask_documents", {"question": "Where?"})
+
+    assert r.is_error and "not downloaded" in r.content[0].text

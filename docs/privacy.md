@@ -7,13 +7,15 @@ says exactly what is protected, from whom, and what is not.
 
 | Step | Where | Data that leaves the machine |
 |---|---|---|
-| Reading PDFs, chunking | local | none |
+| Reading PDFs, chunking, OCR, figure descriptions | local | none |
 | Embedding (bge-m3) | local GPU/CPU | none (Hugging Face offline mode, tested with a socket block) |
 | Vector index (Qdrant, embedded mode) | local folder | none |
 | PII detection (Presidio + spaCy, GLiNER) | local | none |
 | `search`, `mask` CLI output | your terminal | none |
 | **MCP tool results** (v0.4) | sent to the coding agent's **cloud LLM** | masked text only |
-| Local LLM answers (v0.9) | local | none |
+| Local LLM answers: `mcp-rag ask` (v0.9) | local, your terminal | none |
+| `ask_documents` MCP tool (v0.9) | local model reads real text; **its answer** goes to the cloud LLM | masked answer + file/page citations only |
+| `MCP_RAG_LLM_URL` server | must be this machine or your private network | none (a public host is refused unless `MCP_RAG_LLM_ALLOW_REMOTE=1`) |
 
 ## Threat model
 
