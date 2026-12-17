@@ -264,9 +264,10 @@ def run_serve(args: argparse.Namespace) -> int:
         build_server,
     )
 
-    state = ServerState(
-        args.store.resolve(), load_rules(args.config), rerank=os.environ.get("MCP_RAG_RERANK") or None
-    )
+    rules = load_rules(args.config)
+    if warning := rules.narrowing_warning():
+        print(warning, file=sys.stderr)  # stderr: the MCP client's server log
+    state = ServerState(args.store.resolve(), rules, rerank=os.environ.get("MCP_RAG_RERANK") or None)
     build_server(state).run("stdio")
     return 0
 
@@ -299,8 +300,12 @@ def add_mask_options(p: argparse.ArgumentParser) -> None:
 
 
 def mask_session(args: argparse.Namespace) -> MaskSession:
-    """A session with the rules file plus this command's --mask/--keep."""
-    return MaskSession(load_rules(args.config).with_extras(mask=args.mask, keep=args.keep))
+    """A session with the rules file plus this command's --mask/--keep.
+    Rules that turn off some detection say so on stderr."""
+    rules = load_rules(args.config)
+    if warning := rules.narrowing_warning():
+        print(warning, file=sys.stderr)
+    return MaskSession(rules.with_extras(mask=args.mask, keep=args.keep))
 
 
 def reviewed(args: argparse.Namespace, session: MaskSession, result, redo):

@@ -14,10 +14,15 @@ offline.
 
 ## 2. Add the server
 
-**Claude Code** (from the folder that holds your documents):
+**Claude Code** (once, from the project folder you'll work in; use the
+full path of `mcp-rag`, from `which mcp-rag`, because Claude Code may not
+have your conda environment active):
 ```
-claude mcp add mcp-rag -- mcp-rag serve --store /absolute/path/to/data/index/qdrant
+claude mcp add mcp-rag -e MCP_RAG_ALLOWED_DIRS=/absolute/path/to/docs \
+  -- /absolute/path/to/env/bin/mcp-rag serve --store /absolute/path/to/index
 ```
+Then start `claude` there and type `/mcp`: `mcp-rag` should be
+"connected". `--scope user` makes it available in every project.
 
 **Cursor** (`~/.cursor/mcp.json`) or any client with a JSON config:
 ```json
@@ -32,6 +37,27 @@ claude mcp add mcp-rag -- mcp-rag serve --store /absolute/path/to/data/index/qdr
 }
 ```
 Use absolute paths: clients start the server from their own folder.
+
+## 2b. Keep the originals out of reach
+
+The server masks only what goes through its tools. A coding agent also
+has its own file tools: Claude Code's Read tool opens PDFs, and Bash can
+`cat` them, unmasked. So:
+
+- Keep your documents in a folder the agent doesn't work in (not your
+  project folder), and start the agent from somewhere else.
+- Deny reads of that folder in the agent's settings. For Claude Code, in
+  `~/.claude/settings.json` (all projects) or the project's
+  `.claude/settings.json`:
+  ```json
+  { "permissions": { "deny": ["Read(~/private-docs/**)", "Bash(*private-docs*)"] } }
+  ```
+  `~/` means your home folder; `//` starts an absolute path.
+- Bash rules match command text, so they are a speed bump, not a wall:
+  separate folders are the real protection. Watch what the agent runs.
+
+The index (`data/index/`) holds real text too: keep it out of reach the
+same way, or under the same denied folder.
 
 ## 3. Tools the agent gets
 

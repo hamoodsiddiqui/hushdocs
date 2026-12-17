@@ -46,3 +46,38 @@ def test_mask_pdf_page(capsys, tmp_path, monkeypatch):
 
     code, out = run(capsys, "--pdf", str(pdf), "--page", "7")
     assert code == 1 and "has no page 7" in out
+
+
+def test_mask_kinds_mask_only_those_kinds_and_warn(capsys, tmp_path):
+    rules = tmp_path / "mask.toml"
+    rules.write_text('mask_kinds = ["EMAIL_ADDRESS"]\n')
+
+    code = main(["mask", "Jane Doe wrote from jane.doe@example.com.", "--config", str(rules)])
+    out, err = capsys.readouterr()
+
+    sent = out.split("=== What was hidden")[0]
+    assert code == 0
+    assert "Jane Doe wrote from <EMAIL_ADDRESS_1>." in sent  # the name is left as asked
+    assert "only these detected kinds are masked: EMAIL_ADDRESS" in err
+
+
+def test_none_detector_masks_only_own_rules_and_warns(capsys, tmp_path):
+    rules = tmp_path / "mask.toml"
+    rules.write_text('detector = "none"\nmask_terms = ["Acme Corp"]\n')
+
+    main(["mask", "Jane Doe works at Acme Corp.", "--config", str(rules)])
+    out, err = capsys.readouterr()
+
+    assert "Jane Doe works at <CUSTOM_1>." in out.split("=== What was hidden")[0]
+    assert "no PII detector" in err
+
+
+def test_one_value_gets_one_placeholder_whatever_found_it(capsys, tmp_path):
+    rules = tmp_path / "mask.toml"
+    rules.write_text('[fields]\n"Passport no" = "PASSPORT"\n')
+
+    main(["mask", "Passport no\nX1234567\nPassport no: X1234567", "--config", str(rules)])
+    sent = capsys.readouterr().out.split("=== What was hidden")[0]
+
+    assert "X1234567" not in sent
+    assert sent.count("<PASSPORT_1>") == 2

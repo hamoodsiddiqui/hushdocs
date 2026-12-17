@@ -43,6 +43,12 @@ model (what masking does) is in `docs/privacy.md`.
   recognise. `search_documents` is not affected the same way (it returns
   masked passages; no model rewrites them). For untrusted documents,
   prefer `search_documents`.
+- **The agent's own tools go around the server.** In Claude Code (or
+  Cursor) the agent can also read files itself: its Read tool opens PDFs,
+  and Bash can `cat` or `pdftotext` them. That text is never masked. MCP-RAG
+  only masks what passes through its tools. Keep the originals outside
+  the folder the agent works in, and deny reads of them in the agent's
+  permissions (`docs/mcp-setup.md`, "Keep the originals out of reach").
 - **Masking is best-effort.** Measured on held-out data: 15.8% of
   documents still leak at least one personal value with GLiNER, 37.6%
   without (`docs/pii-results.md`).

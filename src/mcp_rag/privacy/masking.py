@@ -244,9 +244,12 @@ def mask_spans(
 ) -> tuple[str, Mapping]:
     """Replace each span with a placeholder; return (masked text, mapping).
 
-    - The same kind + value always gets the same placeholder, also across
-      calls when the previous `mapping` is passed in (so a question and its
-      chunks share placeholders).
+    - The same value always gets the same placeholder, also across calls
+      when the previous `mapping` is passed in (so a question and its
+      chunks share placeholders). This holds even when detectors disagree
+      on the kind ("X1234567" as ID and as PASSPORT): the text says it is
+      one value, so the agent must see one placeholder. Its kind comes from
+      the most confident finding (a user rule, score 1.0, beats a model).
     - Numbers count per kind in order of first appearance: <PERSON_1>, <PERSON_2>.
     - Every whole-word repeat of a known value is masked too (`add_repeats`).
     - Spans inside a `never` term are left as text (`drop_never`), checked
@@ -254,17 +257,24 @@ def mask_spans(
     - The input mapping is not modified; an extended copy is returned.
     """
     mapping = dict(mapping or {})
-    placeholder_for = {(_kind(p), value): p for p, value in mapping.items()}
+    placeholder_for: dict[str, str] = {}
+    for placeholder, value in mapping.items():
+        placeholder_for.setdefault(value, placeholder)
+
+    chosen = final_spans(text, spans, mapping, never)
+    best_kind: dict[str, str] = {}
+    for span in sorted(chosen, key=lambda s: -s.score):  # stable: ties keep reading order
+        best_kind.setdefault(span.text, span.kind)
 
     parts, pos = [], 0
-    for span in final_spans(text, spans, mapping, never):
-        key = (span.kind, span.text)
-        if key not in placeholder_for:
-            number = sum(1 for p in mapping if _kind(p) == span.kind) + 1
-            placeholder = f"<{span.kind}_{number}>"
-            placeholder_for[key] = placeholder
-            mapping[placeholder] = key[1]
-        parts += [text[pos : span.start], placeholder_for[key]]
+    for span in chosen:
+        if span.text not in placeholder_for:
+            kind = best_kind[span.text]
+            number = sum(1 for p in mapping if _kind(p) == kind) + 1
+            placeholder = f"<{kind}_{number}>"
+            placeholder_for[span.text] = placeholder
+            mapping[placeholder] = span.text
+        parts += [text[pos : span.start], placeholder_for[span.text]]
         pos = span.end
     parts.append(text[pos:])
     return "".join(parts), mapping
@@ -300,12 +310,21 @@ def find_spans(
     patterns: dict[str, str] | None = None,
     fields: dict[str, str] | None = None,
     detector=None,
+    kinds=None,
 ) -> list[PiiSpan]:
     """Everything that should be masked, before cleanup: the detector's
     findings (default: Presidio's detect_pii) cut at field labels, plus the
-    user's terms, patterns and labelled fields (None = DEFAULT_FIELDS)."""
+    user's terms, patterns and labelled fields (None = DEFAULT_FIELDS).
+
+    `kinds` (e.g. {"PERSON", "EMAIL_ADDRESS"}) keeps only detector findings
+    of those kinds; None keeps all. The user's own terms, patterns and
+    fields are always applied: they are explicit choices."""
     fields = DEFAULT_FIELDS if fields is None else fields
-    found = [sp for sp in (detector or detect_pii)(text) if not is_generic_word(sp)]
+    found = [
+        sp
+        for sp in (detector or detect_pii)(text)
+        if not is_generic_word(sp) and (kinds is None or sp.kind in kinds)
+    ]
     return (
         cut_at_labels(text, found, label_ranges(text, fields))
         + term_spans(text, list(terms))
@@ -314,11 +333,18 @@ def find_spans(
     )
 
 
-DETECTORS = ("auto", "presidio", "presidio+gliner")
+DETECTORS = ("auto", "presidio", "presidio+gliner", "none")
+
+
+def no_detector(text: str) -> list[PiiSpan]:
+    """The "none" detector: finds nothing, so only the user's rules mask."""
+    return []
 
 
 def detector_for(name: str | None):
     """text -> PiiSpans for a detector name; None (or "presidio") = detect_pii.
+
+    - "none": no PII model at all; only mask_terms, patterns and fields.
 
     - "presidio+gliner": adds the GLiNER model (personal-value recall 0.81
       -> 0.94 on held-out data, docs/pii-results.md); fails clearly if
@@ -330,6 +356,8 @@ def detector_for(name: str | None):
         from mcp_rag.privacy.gliner_detector import gliner_available
 
         name = "presidio+gliner" if gliner_available() else "presidio"
+    if name == "none":
+        return no_detector
     if name in (None, "presidio"):
         return None  # find_spans' default: detect_pii
     if name == "presidio+gliner":
@@ -347,13 +375,16 @@ def mask(
     fields: dict[str, str] | None = None,
     never: list[str] = (),
     detector: str | None = None,
+    kinds: list[str] | None = None,
 ) -> tuple[str, Mapping]:
     """Detect PII in `text` (default entity kinds) and mask it, together
     with the user's always-mask `terms`, named regex `patterns` and
     labelled `fields` (None means DEFAULT_FIELDS; {} turns them off).
     Anything inside a `never` term stays as it is. `detector` picks the
-    PII model(s) by name (see DETECTORS)."""
-    spans = find_spans(text, terms, patterns, fields, detector=detector_for(detector))
+    PII model(s) by name (see DETECTORS); `kinds` limits which detector
+    kinds are masked (None = all)."""
+    kinds = None if kinds is None else set(kinds)
+    spans = find_spans(text, terms, patterns, fields, detector=detector_for(detector), kinds=kinds)
     return mask_spans(text, spans, mapping, never)
 
 

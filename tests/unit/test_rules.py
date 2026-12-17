@@ -103,7 +103,7 @@ def test_as_kwargs_feeds_mask_spans_pipeline():
     masked, _ = mask_spans(text, term_spans(text, kw["terms"]), never=kw["never"])
 
     assert masked == "Acme Corp"
-    assert set(kw) == {"terms", "never", "patterns", "fields", "detector"}
+    assert set(kw) == {"terms", "never", "patterns", "fields", "detector", "kinds"}
 
 
 def test_example_file_in_repo_is_valid():
@@ -120,3 +120,45 @@ def test_detector_setting(tmp_path):
     assert load_rules(write(tmp_path, "")).detector == "auto"
     with pytest.raises(ValueError, match="detector must be one of"):
         load_rules(write(tmp_path, 'detector = "regex"\n'))
+
+
+def test_none_detector_setting(tmp_path):
+    assert load_rules(write(tmp_path, 'detector = "none"\n')).detector == "none"
+
+
+def test_mask_kinds_unset_means_all(tmp_path):
+    rules = load_rules(write(tmp_path, ""))
+
+    assert rules.kinds is None and rules.as_kwargs()["kinds"] is None
+
+
+def test_mask_kinds_are_read(tmp_path):
+    rules = load_rules(write(tmp_path, 'mask_kinds = ["PERSON", "EMAIL_ADDRESS"]\n'))
+
+    assert rules.kinds == {"PERSON", "EMAIL_ADDRESS"}
+    assert rules.as_kwargs()["kinds"] == ["EMAIL_ADDRESS", "PERSON"]
+
+
+def test_mask_kinds_cover_the_detectors_other_names(tmp_path):
+    # Presidio says STREET_ADDRESS where GLiNER says ADDRESS.
+    rules = load_rules(write(tmp_path, 'mask_kinds = ["ADDRESS"]\n'))
+
+    assert rules.kinds == {"ADDRESS", "STREET_ADDRESS"}
+
+
+def test_unknown_mask_kind_is_refused(tmp_path):
+    # A typo must not silently stop masking the kind that was meant.
+    with pytest.raises(ValueError, match="unknown mask_kinds \\['EMAIL'\\]"):
+        load_rules(write(tmp_path, 'mask_kinds = ["PERSON", "EMAIL"]\n'))
+
+
+def test_mask_kinds_must_be_a_list(tmp_path):
+    with pytest.raises(ValueError, match="mask_kinds must be a list"):
+        load_rules(write(tmp_path, 'mask_kinds = "PERSON"\n'))
+
+
+def test_narrowing_warning():
+    assert MaskRules().narrowing_warning() is None
+    assert "no PII detector" in MaskRules(detector="none").narrowing_warning()
+    warning = MaskRules(kinds=frozenset({"PERSON"})).narrowing_warning()
+    assert "only these detected kinds are masked: PERSON" in warning

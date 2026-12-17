@@ -66,13 +66,35 @@ def test_input_mapping_is_not_modified():
     assert mapping == before
 
 
-def test_same_text_different_kind_gets_different_placeholders():
+def test_same_text_different_kind_shares_one_placeholder():
+    # The text has one value twice; two placeholders would tell the agent
+    # they differ. Equal scores: the first finding's kind is used.
     text = "Paris met Paris"
     spans = [PiiSpan("PERSON", 0, 5, 0.85, "Paris"), PiiSpan("LOCATION", 10, 15, 0.85, "Paris")]
 
-    masked, _ = mask_spans(text, spans)
+    masked, mapping = mask_spans(text, spans)
 
-    assert masked == "<PERSON_1> met <LOCATION_1>"
+    assert masked == "<PERSON_1> met <PERSON_1>"
+    assert mapping == {"<PERSON_1>": "Paris"}
+
+
+def test_shared_placeholder_takes_the_most_confident_kind():
+    # Found on its own line by a model (ID, 0.6) and after "Passport no:"
+    # by a user field (PASSPORT, 1.0): the user's kind names it.
+    text = "Passport no\nX1234567\nPassport no: X1234567"
+    spans = [span(text, "X1234567", "ID", 0.6), span(text, "X1234567", "PASSPORT", 1.0, nth=1)]
+
+    masked, mapping = mask_spans(text, spans)
+
+    assert masked == "Passport no\n<PASSPORT_1>\nPassport no: <PASSPORT_1>"
+    assert mapping == {"<PASSPORT_1>": "X1234567"}
+
+
+def test_value_already_in_mapping_keeps_its_placeholder_under_another_kind():
+    text = "Contact Jordan"
+    masked, _ = mask_spans(text, [span(text, "Jordan", "LOCATION")], {"<PERSON_1>": "Jordan"})
+
+    assert masked == "Contact <PERSON_1>"
 
 
 # --- resolve_overlaps ---
@@ -510,6 +532,60 @@ def test_unknown_detector_name_is_refused():
     assert detector_for(None) is None and detector_for("presidio") is None
     with pytest.raises(ValueError, match="unknown PII detector"):
         detector_for("regex")
+
+
+def test_none_detector_finds_nothing():
+    from mcp_rag.privacy.masking import detector_for, no_detector
+
+    assert detector_for("none") is no_detector
+    assert no_detector("Jane Doe, jane@example.com") == []
+
+
+def test_none_detector_masks_only_user_rules():
+    from mcp_rag.privacy.masking import mask
+
+    masked, _ = mask("Jane Doe is STU-48213", detector="none", fields={}, patterns={"STUDENT_ID": r"STU-\d{5}"})
+
+    assert masked == "Jane Doe is <STUDENT_ID_1>"
+
+
+def test_kinds_keep_only_those_detector_findings():
+    from mcp_rag.privacy.masking import find_spans
+
+    text = "Jane Doe, jane@example.com, Acme"
+
+    def detector(t):
+        return [span(t, "Jane Doe", "PERSON"), span(t, "jane@example.com", "EMAIL_ADDRESS", 1.0)]
+
+    found = find_spans(text, terms=["Acme"], fields={}, detector=detector, kinds={"EMAIL_ADDRESS"})
+
+    assert sorted(s.kind for s in found) == ["CUSTOM", "EMAIL_ADDRESS"]  # the user's term always stays
+
+
+def test_kinds_none_keeps_every_finding():
+    from mcp_rag.privacy.masking import find_spans
+
+    text = "Jane Doe, jane@example.com"
+
+    def detector(t):
+        return [span(t, "Jane Doe", "PERSON"), span(t, "jane@example.com", "EMAIL_ADDRESS", 1.0)]
+
+    assert len(find_spans(text, fields={}, detector=detector, kinds=None)) == 2
+
+
+def test_mask_passes_kinds_through(monkeypatch):
+    from mcp_rag.privacy import masking
+
+    text = "Jane Doe, jane@example.com"
+    monkeypatch.setattr(
+        masking,
+        "detector_for",
+        lambda name: lambda t: [span(t, "Jane Doe", "PERSON"), span(t, "jane@example.com", "EMAIL_ADDRESS", 1.0)],
+    )
+
+    masked, _ = masking.mask(text, fields={}, kinds=["PERSON"])
+
+    assert masked == "<PERSON_1>, jane@example.com"
 
 
 def test_auto_detector_falls_back_without_gliner(monkeypatch):

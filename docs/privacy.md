@@ -44,7 +44,9 @@ Python environment, or you copying real text into the chat.
 2. Clean up: labels are never PII, every repeat of a detected value is
    masked too, your never-mask list is applied, overlaps are resolved.
 3. Replace with numbered placeholders (`<PERSON_1>`). The same value
-   gets the same placeholder in the question and in every result.
+   gets the same placeholder in the question and in every result, even
+   when two detectors give it different kinds (the most confident kind
+   names it).
 4. File names in results are masked the same way ("Jane_Doe_CV.pdf" →
    "<PERSON_1> CV.pdf"); underscores count as spaces for detection.
 5. The **mapping** (placeholder → real value) never leaves the machine.
@@ -56,6 +58,21 @@ Always-mask rules are secrets too ("mask Acme Corp" reveals "Acme Corp").
 So they live only in a local file (`~/.config/mcp-rag/mask.toml`, see
 `mask.example.toml`), never in a prompt or an MCP parameter. The MCP
 tool accepts only `keep` (never-mask) values, which are not secret.
+
+## Masking less, on purpose
+
+Everything detected is masked by default. Two settings in `mask.toml`
+narrow that, for when you want the agent to see, say, place names:
+
+- `mask_kinds = ["PERSON", "EMAIL_ADDRESS"]`: only these detected kinds
+  are masked; the rest is sent as is.
+- `detector = "none"`: no PII model; only your own terms, patterns and
+  fields are masked.
+
+Your own terms, patterns and fields always apply. A misspelled kind is
+an error (it would otherwise silently stop masking), and both settings
+print a warning on every CLI command and in the MCP server's log. Check
+the result with `mcp-rag mask --pdf file.pdf` before connecting an agent.
 
 ## The mapping
 

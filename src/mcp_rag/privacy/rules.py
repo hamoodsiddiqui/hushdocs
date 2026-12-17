@@ -8,7 +8,8 @@ prompt or an MCP tool call.
     mask_terms = ["Acme Corp", "Project Falcon"]
     keep_terms = ["Chris Voss"]          # never masked (false positives)
     use_default_fields = true            # Address:, Date of birth:, Last name:, Phone:, ...
-    detector = "auto"                    # presidio+gliner if installed, else presidio
+    detector = "auto"                    # presidio+gliner if installed, else presidio; "none" = only these rules
+    mask_kinds = ["PERSON", "EMAIL_ADDRESS"]   # optional: only these detector kinds are masked
 
     [patterns]                           # NAME = regex  ->  <NAME_1>
     EMPLOYEE_ID = 'EMP-\\d{6}'
@@ -22,12 +23,24 @@ import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from mcp_rag.privacy.gliner_detector import LABELS as GLINER_LABELS
 from mcp_rag.privacy.masking import DEFAULT_FIELDS, DETECTORS, field_spans, pattern_spans
+from mcp_rag.privacy.pii import DEFAULT_ENTITIES
 
 ENV_VAR = "MCP_RAG_MASK_CONFIG"
 DEFAULT_PATH = Path("~/.config/mcp-rag/mask.toml")
 
-_KEYS = {"mask_terms", "keep_terms", "use_default_fields", "patterns", "fields", "detector"}
+_KEYS = {"mask_terms", "keep_terms", "use_default_fields", "patterns", "fields", "detector", "mask_kinds"}
+
+# Every kind a detector can report (Presidio's and GLiNER's names).
+KNOWN_KINDS = frozenset(DEFAULT_ENTITIES) | frozenset(GLINER_LABELS.values())
+# A kind in mask_kinds also covers the detectors' narrower names for the
+# same thing: Presidio says STREET_ADDRESS where GLiNER says ADDRESS.
+KIND_GROUPS = {
+    "ADDRESS": {"STREET_ADDRESS"},
+    "ID": {"US_SSN", "US_PASSPORT", "US_ITIN", "UK_NHS"},
+    "ACCOUNT_NUMBER": {"US_BANK_NUMBER"},
+}
 
 
 @dataclass(frozen=True)
@@ -39,6 +52,7 @@ class MaskRules:
     patterns: dict[str, str] = field(default_factory=dict)
     fields: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_FIELDS))
     detector: str = "auto"
+    kinds: frozenset[str] | None = None  # detector kinds to mask; None = all
 
     def with_extras(self, mask: list[str] = (), keep: list[str] = ()) -> "MaskRules":
         """A copy with per-question extras (CLI --mask / --keep, MCP keep)."""
@@ -52,7 +66,25 @@ class MaskRules:
             "patterns": dict(self.patterns),
             "fields": dict(self.fields),
             "detector": self.detector,
+            "kinds": None if self.kinds is None else sorted(self.kinds),
         }
+
+    def narrowing_warning(self) -> str | None:
+        """A warning when these rules turn off some PII detection, else None.
+
+        Masking less is allowed (it's the user's data), but it should never
+        be silent: the CLI prints this and the MCP server logs it.
+        """
+        if self.detector == "none":
+            return (
+                'Masking: no PII detector (detector = "none"); only your own terms, patterns and fields are masked.'
+            )
+        if self.kinds is not None:
+            return (
+                f"Masking: only these detected kinds are masked: {', '.join(sorted(self.kinds))}. "
+                "Other personal data is sent as is."
+            )
+        return None
 
 
 def config_path(path: str | Path | None = None) -> Path:
@@ -98,13 +130,30 @@ def load_rules(path: str | Path | None = None) -> MaskRules:
     if detector not in DETECTORS:
         raise ValueError(f"{file}: detector must be one of {', '.join(DETECTORS)}")
 
+    kinds = _kinds(data, file)
+
     fields = {**(DEFAULT_FIELDS if use_defaults else {}), **extra_fields}
     try:
         pattern_spans("", patterns)  # validates names and regexes
         field_spans("", fields)  # validates kinds
     except ValueError as err:
         raise ValueError(f"{file}: {err}") from err
-    return MaskRules(tuple(terms), tuple(never), patterns, fields, detector)
+    return MaskRules(tuple(terms), tuple(never), patterns, fields, detector, kinds)
+
+
+def _kinds(data: dict, file: Path) -> frozenset[str] | None:
+    """mask_kinds, checked and widened by KIND_GROUPS; None when not set.
+
+    An unknown kind is an error, not ignored: a typo in this list would
+    otherwise silently stop masking the kind that was meant.
+    """
+    if "mask_kinds" not in data:
+        return None
+    wanted = _string_list(data, "mask_kinds", file)
+    unknown = sorted(set(wanted) - KNOWN_KINDS)
+    if unknown:
+        raise ValueError(f"{file}: unknown mask_kinds {unknown}; known kinds: {', '.join(sorted(KNOWN_KINDS))}")
+    return frozenset(wanted).union(*(KIND_GROUPS.get(k, set()) for k in wanted))
 
 
 def _string_list(data: dict, key: str, file: Path) -> list[str]:

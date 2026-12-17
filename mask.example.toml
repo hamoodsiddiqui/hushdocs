@@ -17,7 +17,17 @@ use_default_fields = true
 # GLiNER is installed (pip install --no-deps gliner sentencepiece), else
 # Presidio alone, with a warning. "presidio+gliner" insists on GLiNER;
 # "presidio" is faster but misses more. Numbers: docs/pii-results.md.
+# "none": no detector at all, only the terms, patterns and fields here.
 detector = "auto"
+
+# Optional: mask only these kinds of detected PII and send the rest as is.
+# Leave it out to mask every kind (the safe default). Your terms, patterns
+# and fields above are always masked. "ADDRESS" also covers Presidio's
+# STREET_ADDRESS, "ID" its US/UK ID kinds. A misspelled kind is an error.
+# Kinds: PERSON EMAIL_ADDRESS PHONE_NUMBER ADDRESS LOCATION DATE_OF_BIRTH
+# ID ACCOUNT_NUMBER IBAN_CODE SWIFT_CODE CREDIT_CARD PIN PASSWORD USERNAME
+# IP_ADDRESS URL NRP CRYPTO MAC_ADDRESS
+# mask_kinds = ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER"]
 
 # Your own ID formats. The name becomes the placeholder: <EMPLOYEE_ID_1>.
 [patterns]
