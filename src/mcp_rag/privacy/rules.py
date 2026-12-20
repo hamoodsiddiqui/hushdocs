@@ -2,7 +2,7 @@
 
 Always-mask rules are secrets themselves ("Acme Corp" is the thing to
 hide), so they live only in this file on the user's machine, never in a
-prompt or an MCP tool call.
+prompt or an MCP tool call (see docs/privacy.md, "Where your rules live").
 
     # ~/.config/mcp-rag/mask.toml   (or the file named by MCP_RAG_MASK_CONFIG)
     mask_terms = ["Acme Corp", "Project Falcon"]

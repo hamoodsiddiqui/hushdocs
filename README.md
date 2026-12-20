@@ -59,6 +59,8 @@ flowchart LR
   questions, scanned copies, tables, charts, unanswerable questions, and
   a public labelled PII dataset.
 
+Step by step, what each command does inside: `docs/how-it-works.md`.
+The parts, data model and design choices: `docs/architecture.md`.
 Privacy model: `docs/privacy.md`. Security review: `docs/security.md`.
 
 ## Quick start
@@ -128,6 +130,53 @@ About 500 tests. Lint with `ruff check --select F src tests`. There is
 no hosted CI: the unit tests pass from an empty model cache, so anyone
 can run them after cloning.
 
+## Results
+
+All measured with the commands in the last column; full tables and
+method in `docs/eval-results.md` and `docs/pii-results.md`.
+
+**Search** (invented documents built into PDFs; a hit counts only if
+it's the right file and contains the answer phrase):
+
+| Setup | Questions | recall@1 | MRR | Measured with |
+|---|---|---|---|---|
+| Dense only (bge-m3) | 43 | 0.698 | 0.833 | `mcp-rag eval --sparse none,bm25` |
+| Hybrid, dense + BM25 | 43 | 0.907 | 0.950 | same run |
+| Hybrid + cross-encoder reranker | 43 | 0.860 | 0.921 | `mcp-rag eval --rerankers none,bge-v2-m3` (worse here, so off) |
+| **Hybrid, current default** | 53 | **0.925** | **0.953** | `mcp-rag eval` |
+| Scanned copies, no OCR | 53 | 0.000 | 0.000 | `mcp-rag eval --scanned --ocr off,rapidocr` |
+| **Scanned copies + RapidOCR (default)** | 53 | **0.925** | **0.954** | same run |
+| Chart-only numbers, no figure descriptions | 5 | 0.000 | 0.000 | `mcp-rag eval --questions eval/figure_questions.jsonl --figures off,qwen3-vl-2b` |
+| Chart-only numbers + Qwen3-VL-2B | 5 | 1.000 | 1.000 | same run |
+
+Tables: 29 of 29 table rows kept together with the table reader (0 of 29
+with plain text extraction).
+
+**Masking** (Gretel synthetic finance documents, held out: tuned on
+documents 0–499, reported on 500–999):
+
+| Detector | Personal values caught | Precision (lower bound) | Documents leaking at least one value |
+|---|---|---|---|
+| Presidio (rules + spaCy) | 0.809 | 0.548 | 37.6% |
+| **Presidio + GLiNER (default when installed)** | **0.941** | 0.425 | **15.8%** |
+
+High recall costs precision: about half of what is masked is not
+personal (for example product names read as people). Fixes are planned,
+see Status.
+
+**Local answers** (53 answerable + 8 unanswerable questions):
+
+| Model | Correct | Cited the right page | Said "don't know" when it should | Seconds per answer (median / p95) |
+|---|---|---|---|---|
+| **Qwen3-4B-Instruct (default)** | **0.962** | **0.943** | **7 / 8** | 0.8 / 1.8 |
+| Qwen3-VL-2B (text only) | 0.925 | 0.925 | 6 / 8 | 0.5 / 1.0 |
+
+Every wrong answer took its value from a lookalike document (another
+company's handbook with a different number).
+
+**Tests:** about 500 pass (`pytest`), 343 of them unit tests that need
+no large model.
+
 ## Limits (honest)
 
 - **Masking is best-effort.** On held-out synthetic documents, 16% still
@@ -142,11 +191,39 @@ can run them after cloning.
   `docs/security.md`.
 - The `Dockerfile` has not been built (no Docker on the development machine).
 
-## Future work
+## Status
 
-Other file types (DOCX, HTML, Markdown), multilingual PII models, a
-larger and independent evaluation set, encrypted index at rest, an
-optional reranker trained for this domain, hosted CI with `pip-audit`.
+**Done** (v1.0, December 2026):
+
+| Milestone | What it added |
+|---|---|
+| v0.1 | PDF → chunks → bge-m3 embeddings → semantic search with file and page |
+| v0.2 | Persistent local index (embedded Qdrant), stable chunk ids, re-index safely |
+| v0.3 | PII masking with numbered placeholders, your own rules file, review before sending, restore locally |
+| v0.4 | MCP server for coding agents; private session mappings; asks before replacing a file |
+| v0.5 | Evaluation harness (recall@k, MRR); unreadable PDFs skipped with reasons; safe logging |
+| v0.6 | Hybrid search (dense + BM25), optional reranker, 512-token chunks, unchanged files skipped |
+| v0.7 | Watermark and scanned-page detection, local OCR, tables kept as rows, chart descriptions |
+| v0.8 | Masking measured on held-out data; extra recognizers; GLiNER as a second detector |
+| v0.9 | Local answers with page citations and "I don't know"; answer quality measured |
+| v1.0 | Security review, packaging, folder indexing, demo script, this README |
+| after 1.0 | Choose which kinds of personal data to mask (`mask_kinds`, `detector = "none"`); one placeholder per value |
+
+**Planned:**
+
+- **Masking precision**, from a test on a real document: check that values a
+  model labels as IBAN, card number or email really have that format;
+  don't treat names with digits ("Qwen3-VL-8B") as people; measure
+  before and after on the held-out set.
+- **Mask chosen people only**: a `people = [...]` setting that masks
+  those names and leaves other people's names readable.
+- **Ready-made setup for Claude Code and Cursor**, including Windows
+  with WSL.
+- **Quieter, clearer output**: hide the offline-mode notices, show where
+  the answer is in a long passage.
+- **Later**: DOCX, HTML and Markdown files; multilingual PII models; a
+  larger, independent evaluation set; an encrypted index; hosted CI with
+  `pip-audit`.
 
 ## License
 
