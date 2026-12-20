@@ -6,10 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pymupdf
 import pytest
 from llama_index.core import Document, MockEmbedding
 
-from mcp_rag.indexing import effective_sparse
+from mcp_rag.indexing import effective_sparse, index_files
 from mcp_rag.ingestion.chunking import chunk_documents
 from mcp_rag.retrieval.sparse import Bm25Sparse, make_sparse
 from mcp_rag.retrieval.vector_store import (
@@ -147,3 +148,18 @@ print(len(idx[0]), len(attempts))
     assert result.returncode == 0, result.stderr[-2000:]
     terms, attempts = result.stdout.split()[-2:]
     assert int(terms) > 0 and attempts == "0"
+
+
+def small_pdf(folder):
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "The notice period is thirty days. " * 4)
+    doc.save(folder / "a.pdf")
+    return folder / "a.pdf"
+
+
+def test_indexing_into_an_empty_folder_is_hybrid(tmp_path, bm25):
+    """`mkdir` before the first `mcp-rag index` must not turn keyword search off."""
+    store = tmp_path / "idx"
+    store.mkdir()
+    index_files([small_pdf(tmp_path)], store, lambda: MockEmbedding(embed_dim=8), ocr="off")
+    assert index_sparse_kind(store) == "bm25"

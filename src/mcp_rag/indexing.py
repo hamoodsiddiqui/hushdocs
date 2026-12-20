@@ -26,6 +26,7 @@ from mcp_rag.ingestion.tables import DEFAULT_LAYOUT
 from mcp_rag.retrieval.sparse import make_sparse
 from mcp_rag.vision import LocalVlm
 from mcp_rag.retrieval.vector_store import (
+    COLLECTION,
     INDEX_CONFIG,
     add_chunks,
     delete_source,
@@ -150,11 +151,15 @@ def already_indexed(store_path: str | Path, paths: list[str | Path]) -> list[str
 
 
 def effective_sparse(store_path: str | Path, requested: str | None) -> str | None:
-    """An existing index keeps its own mode; only a new one uses `requested`."""
+    """An existing index keeps its own mode; only a new one uses `requested`.
+
+    A folder without a collection is a new index even if it has files in it:
+    just opening an empty folder makes Qdrant write `.lock` and `meta.json`.
+    """
     path = Path(store_path)
     if (path / INDEX_CONFIG).is_file():
         return index_sparse_kind(path)
-    if path.exists() and any(path.iterdir()):
+    if (path / "collection" / COLLECTION).exists():
         return None  # index from before v0.6: dense only
     return requested
 
