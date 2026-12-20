@@ -94,7 +94,7 @@ It prints chunks per file and any file it skipped, with the reason.
 ## 6. Search and ask (local, in your terminal)
 
 ```bash
-mcp-rag search "What is my GPA?" --store ~/rag-index            # top 5 passages, file and page (preview)
+mcp-rag search "What is my GPA?" --store ~/rag-index            # top 3 passages, file and page (preview)
 mcp-rag search "What is my GPA?" --store ~/rag-index --full     # whole passages
 mcp-rag search "What is my GPA?" --store ~/rag-index --masked   # exactly what an agent receives
 mcp-rag search "What is my GPA?" --store ~/rag-index --masked --show-hidden   # ...and what was hidden
@@ -159,6 +159,7 @@ Delete everything: `rm -rf ~/rag-index ~/.local/state/mcp-rag`, then
 
 | You see | Meaning / fix |
 |---|---|
+| `has no keyword search` | an older index: `rm -r ~/rag-index`, then index your PDFs again (section 5) |
 | `Could not reach the Hub ... offline mode is enabled` | Harmless: models load from the cache on purpose. |
 | `... is not downloaded yet, and offline mode is on` | Run that command once with `HF_HUB_OFFLINE=0` in front. |
 | `PII detector: Presidio only (GLiNER ...)` | GLiNER isn't installed or downloaded: step 1 and step 2. |

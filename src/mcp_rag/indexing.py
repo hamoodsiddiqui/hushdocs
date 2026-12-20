@@ -5,6 +5,7 @@ the MCP server can return it as structured data.
 """
 
 import hashlib
+import json
 import logging
 import os
 import time
@@ -260,7 +261,10 @@ def index_files(
     if not chunks:
         return report
 
+    chosen_dense = sparse is None and not (Path(store_path) / "collection" / COLLECTION).exists()
     with open_store(store_path, sparse=encoder) as store:
+        if chosen_dense:  # remember that it was asked for (see dense_only_warning)
+            (Path(store_path) / INDEX_CONFIG).write_text(json.dumps({"sparse": None}), encoding="utf-8")
         report.removed = sum(delete_source(store, name) for name in report.replaced)
         report.written = add_chunks(store, chunks)
     log.info("wrote %d chunks, removed %d old ones", report.written, report.removed)

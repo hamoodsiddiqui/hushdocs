@@ -42,6 +42,7 @@ from mcp_rag.vision import VLMS
 from mcp_rag.retrieval.vector_store import (
     DEFAULT_INDEX_PATH,
     IndexBusyError,
+    dense_only_warning,
     index_sparse_kind,
     open_store,
 )
@@ -267,6 +268,7 @@ def run_serve(args: argparse.Namespace) -> int:
     rules = load_rules(args.config)
     if warning := rules.narrowing_warning():
         print(warning, file=sys.stderr)  # stderr: the MCP client's server log
+    warn_if_dense_only(args.store)
     state = ServerState(args.store.resolve(), rules, rerank=os.environ.get("MCP_RAG_RERANK") or None)
     build_server(state).run("stdio")
     return 0
@@ -369,6 +371,7 @@ def run_index(args: argparse.Namespace, embed_model: BaseEmbedding | None = None
     if not pdfs:
         print(f"No PDF files in {', '.join(args.pdfs)}.")
         return 1
+    warn_if_dense_only(args.store)
     report = index_files(
         pdfs,
         args.store,
@@ -433,6 +436,7 @@ def run_search(args: argparse.Namespace, embed_model: BaseEmbedding | None = Non
         print(f"No index at {args.store}. Run `index` on some PDFs first.")
         return 1
 
+    warn_if_dense_only(args.store)
     model = embed_model or get_embed_model()
     encoder = make_sparse(index_sparse_kind(args.store), model)
     with open_store(args.store, sparse=encoder) as store:
@@ -472,6 +476,7 @@ def run_ask(args: argparse.Namespace, embed_model: BaseEmbedding | None = None, 
     if not Path(args.store).exists():
         print(f"No index at {args.store}. Run `index` on some PDFs first.")
         return 1
+    warn_if_dense_only(args.store)
     model = embed_model or get_embed_model()
     with open_store(args.store, sparse=make_sparse(index_sparse_kind(args.store), model)) as store:
         hits = search_index(store, model, args.question, args.k)
@@ -554,6 +559,12 @@ def main(argv: list[str] | None = None, embed_model: BaseEmbedding | None = None
     except IndexBusyError as err:
         print(err, file=sys.stderr)
         return 1
+
+
+def warn_if_dense_only(store: str | Path) -> None:
+    """Say on stderr when an index lacks keyword search by accident."""
+    if warning := dense_only_warning(store):
+        print(warning, file=sys.stderr)
 
 
 def run_command(args: argparse.Namespace, embed_model: BaseEmbedding | None = None) -> int:

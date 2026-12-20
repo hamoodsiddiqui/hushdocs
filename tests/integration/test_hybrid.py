@@ -12,11 +12,13 @@ from llama_index.core import Document, MockEmbedding
 
 from mcp_rag.indexing import effective_sparse, index_files
 from mcp_rag.ingestion.chunking import chunk_documents
+from mcp_rag.search import warn_if_dense_only
 from mcp_rag.retrieval.sparse import Bm25Sparse, make_sparse
 from mcp_rag.retrieval.vector_store import (
     INDEX_CONFIG,
     add_chunks,
     delete_source,
+    dense_only_warning,
     index_sparse_kind,
     list_sources,
     open_store,
@@ -126,7 +128,7 @@ def test_cli_index_sparse_none_creates_dense_index(tmp_path, capsys):
     d.save(pdf)
     main(["index", str(pdf), "--store", str(tmp_path / "idx"), "--sparse", "none"], embed_model=MockEmbedding(embed_dim=4))
 
-    assert index_sparse_kind(tmp_path / "idx") is None and not (tmp_path / "idx" / INDEX_CONFIG).exists()
+    assert json.loads((tmp_path / "idx" / INDEX_CONFIG).read_text()) == {"sparse": None}  # the choice is recorded
 
 
 def test_bm25_loads_and_encodes_without_network():
@@ -163,3 +165,23 @@ def test_indexing_into_an_empty_folder_is_hybrid(tmp_path, bm25):
     store.mkdir()
     index_files([small_pdf(tmp_path)], store, lambda: MockEmbedding(embed_dim=8), ocr="off")
     assert index_sparse_kind(store) == "bm25"
+
+
+def test_warns_about_an_index_that_lacks_keyword_search_by_accident(tmp_path, bm25, capsys):
+    assert dense_only_warning(tmp_path / "missing") is None
+    with open_store(tmp_path / "old") as store:
+        add_chunks(store, chunks())
+    assert "no keyword search" in dense_only_warning(tmp_path / "old")
+    warn_if_dense_only(tmp_path / "old")
+    assert "no keyword search" in capsys.readouterr().err
+    with open_store(tmp_path / "hyb", sparse=bm25) as store:
+        add_chunks(store, chunks())
+    assert dense_only_warning(tmp_path / "hyb") is None
+
+
+def test_choosing_dense_only_is_remembered_and_not_warned_about(tmp_path):
+    store = tmp_path / "idx"
+    index_files([small_pdf(tmp_path)], store, lambda: MockEmbedding(embed_dim=8), sparse=None, ocr="off")
+    assert index_sparse_kind(store) is None
+    assert effective_sparse(store, "bm25") is None  # later runs keep the choice
+    assert dense_only_warning(store) is None

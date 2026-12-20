@@ -30,7 +30,8 @@ COLLECTION = "chunks"
 
 # Per-index settings, saved in the index folder when the index is created:
 # {"sparse": "bge-m3"} for hybrid search, {"sparse": null} for dense only.
-# Indexes from before v0.6 have no file and are dense only.
+# Indexes from before v0.6 have no file and are dense only
+# (dense_only_warning).
 INDEX_CONFIG = "mcp_rag_index.json"
 
 # Hybrid search: how many candidates each side (dense, sparse) contributes
@@ -76,6 +77,22 @@ def index_sparse_kind(path: str | Path) -> str | None:
     if not file.is_file():
         return None
     return json.loads(file.read_text(encoding="utf-8")).get("sparse")
+
+
+def dense_only_warning(path: str | Path) -> str | None:
+    """A warning when the index has no keyword search and nobody chose that.
+
+    Such an index still works but misses exact words (names, codes,
+    abbreviations), which looks like bad search rather than a setting.
+    `--sparse none` is a choice and is recorded, so it gives no warning.
+    """
+    path = Path(path)
+    if (path / INDEX_CONFIG).is_file() or not (path / "collection" / COLLECTION).exists():
+        return None
+    return (
+        f"The index at {path} has no keyword search, so exact words may be missed. "
+        "To add it, delete that folder and run `mcp-rag index` on your PDFs again."
+    )
 
 
 def _needs_encoder(texts: list[str]):
