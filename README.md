@@ -235,8 +235,7 @@ no large model.
   sometimes read as people, and ordinary words as nationalities.
 - **Ready-made setup for Claude Code and Cursor**, including Windows
   with WSL.
-- **Quieter, clearer output**: hide the offline-mode notices, show where
-  the answer is in a long passage.
+- **Clearer output**: show where the answer is in a long passage.
 - **Later**: DOCX, HTML and Markdown files; multilingual PII models; a
   larger, independent evaluation set; an encrypted index; hosted CI with
   `pip-audit`.

@@ -69,6 +69,19 @@ def setup_logging(verbose: bool) -> None:
         logger.addHandler(handler)
     logger.setLevel(logging.INFO if verbose else logging.WARNING)
 
+    hub = logging.getLogger("huggingface_hub.hf_api")
+    hub.removeFilter(not_offline_notice)
+    if not verbose:
+        hub.addFilter(not_offline_notice)
+
+
+def not_offline_notice(record) -> bool:
+    """Log filter: drop "Could not reach the Hub (... offline mode is enabled
+    ...)". Offline is our default, so it isn't a problem to report. The same
+    message for a real network failure still gets through."""
+    text = record.getMessage()
+    return not ("Could not reach the Hub" in text and "offline mode is enabled" in text)
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Subcommands: `index` (PDFs -> store), `search` (question -> hits) and
