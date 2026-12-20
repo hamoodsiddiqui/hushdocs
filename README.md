@@ -59,6 +59,23 @@ flowchart LR
   questions, scanned copies, tables, charts, unanswerable questions, and
   a public labelled PII dataset.
 
+## Built with
+
+| Part | Uses | Why |
+|---|---|---|
+| Language, framework | Python 3.11, LlamaIndex | Small RAG building blocks without a heavy agent layer |
+| Reading PDFs | PyMuPDF | Fast text with positions, ruled-table detection, page images for OCR |
+| OCR | RapidOCR (ONNX); Qwen3-VL-2B optional | Runs on CPU, no system install; the vision model reads harder scans |
+| Figures | Qwen3-VL-2B-Instruct (Transformers) | Turns charts into text that search can find |
+| Embeddings | BAAI/bge-m3 (1024-dim) | Strong open multilingual model, runs locally |
+| Keyword search | BM25 via fastembed (`Qdrant/bm25`) | Catches exact names and numbers that embeddings miss |
+| Vector index | Qdrant, embedded mode | Dense + sparse vectors in one local folder, no server |
+| Reranker (optional, off) | BAAI/bge-reranker-v2-m3 | Measured; it didn't help on this data |
+| PII detection | Presidio + spaCy `en_core_web_lg`, GLiNER `urchade/gliner_multi_pii-v1` | Rules for formats, a model for names and addresses |
+| Local answers | Qwen3-4B-Instruct-2507 (Transformers) | Reads the unmasked passages without sending them anywhere |
+| Agent interface | MCP Python SDK (stdio) | Works with Claude Code, Cursor and other MCP clients |
+| Tests, lint | pytest, ruff | |
+
 Step by step, what each command does inside: `docs/how-it-works.md`.
 The parts, data model and design choices: `docs/architecture.md`.
 Privacy model: `docs/privacy.md`. Security review: `docs/security.md`.
@@ -71,7 +88,7 @@ optional: it speeds up embedding and is needed in practice for answers,
 figures and vision OCR.
 
 ```bash
-git clone <this repo> && cd mcp-rag
+git clone https://github.com/hamoodsiddiqui/rag-private.git && cd rag-private
 pip install torch                       # or the CUDA/CPU build for your machine
 pip install -e .
 python -m spacy download en_core_web_lg
@@ -126,7 +143,7 @@ pytest tests/unit          # fast, no big models (about a minute)
 pytest                     # everything; integration tests use the real models
 ```
 
-About 500 tests. Lint with `ruff check --select F src tests`. There is
+About 420 tests. Lint with `ruff check --select F src tests`. There is
 no hosted CI: the unit tests pass from an empty model cache, so anyone
 can run them after cloning.
 
@@ -174,7 +191,7 @@ see Status.
 Every wrong answer took its value from a lookalike document (another
 company's handbook with a different number).
 
-**Tests:** about 500 pass (`pytest`), 343 of them unit tests that need
+**Tests:** about 420 pass (`pytest`), 275 of them unit tests that need
 no large model.
 
 ## Limits (honest)

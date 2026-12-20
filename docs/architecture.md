@@ -283,7 +283,7 @@ connections during indexing and search once models are cached.
 
 ## 11. Testing and evaluation
 
-- **~500 pytest tests.** `tests/unit/` (~350) is isolated and fast:
+- **~420 pytest tests.** `tests/unit/` (~275) is isolated and fast:
   fake embedders, fake LLMs and hand-made spans, no big models.
   `tests/integration/` uses real files, real models, a real MCP client
   in-process and the server as a subprocess over stdio.
