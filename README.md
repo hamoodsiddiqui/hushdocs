@@ -1,9 +1,11 @@
-# MCP-RAG
+# HushDocs
 
 **Private document search for coding agents.** Index your PDFs on your
 own machine, then let Claude Code, Cursor or any MCP client search them
 and ask questions about them. Personal data is masked before anything reaches
 the agent's cloud model.
+
+The command and Python package are called `mcp-rag`.
 
 ```
 $ mcp-rag search "Where does Jane work and how can I contact her?" --masked -k 1
@@ -88,7 +90,7 @@ optional: it speeds up embedding and is needed in practice for answers,
 figures and vision OCR.
 
 ```bash
-git clone https://github.com/hamoodsiddiqui/rag-private.git && cd rag-private
+git clone https://github.com/hamoodsiddiqui/hushdocs.git && cd hushdocs
 pip install torch                       # or the CUDA/CPU build for your machine
 pip install -e .
 python -m spacy download en_core_web_lg

@@ -1,4 +1,4 @@
-"""MCP-RAG: privacy-focused local RAG.
+"""HushDocs: privacy-focused local RAG.
 
 Privacy defaults live here because Python runs this file before any
 mcp_rag module, and huggingface_hub reads these variables only once, when

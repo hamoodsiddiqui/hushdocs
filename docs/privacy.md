@@ -1,6 +1,6 @@
 # Privacy model
 
-MCP-RAG searches your private documents on your own machine. This page
+HushDocs searches your private documents on your own machine. This page
 says exactly what is protected, from whom, and what is not.
 
 ## What runs where

@@ -1,6 +1,6 @@
 # Architecture
 
-How MCP-RAG is built: the parts, the data each part produces, and why
+How HushDocs is built: the parts, the data each part produces, and why
 each design choice was made. For what happens when you run a command,
 step by step, see `docs/how-it-works.md`.
 

@@ -1,6 +1,6 @@
 # Security review (v1.0)
 
-What MCP-RAG trusts, the attacks it was checked against, the control for
+What HushDocs trusts, the attacks it was checked against, the control for
 each (with the test that proves it), and what is left. The privacy
 model (what masking does) is in `docs/privacy.md`.
 
@@ -45,7 +45,7 @@ model (what masking does) is in `docs/privacy.md`.
   prefer `search_documents`.
 - **The agent's own tools go around the server.** In Claude Code (or
   Cursor) the agent can also read files itself: its Read tool opens PDFs,
-  and Bash can `cat` or `pdftotext` them. That text is never masked. MCP-RAG
+  and Bash can `cat` or `pdftotext` them. That text is never masked. HushDocs
   only masks what passes through its tools. Keep the originals outside
   the folder the agent works in, and deny reads of them in the agent's
   permissions (`docs/mcp-setup.md`, "Keep the originals out of reach").

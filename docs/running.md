@@ -1,4 +1,4 @@
-# Running MCP-RAG yourself: every command, in order
+# Running HushDocs yourself: every command, in order
 
 A start-to-finish command list. Paths below use three folders; change
 them if you like, but keep them apart (the agent must not be able to
@@ -16,10 +16,10 @@ Always pass `--store ~/rag-index`: without it the index goes to
 ## 1. One-time setup (about 15 minutes, mostly downloads)
 
 ```bash
-git clone https://github.com/hamoodsiddiqui/rag-private.git ~/work/rag-private
-cd ~/work/rag-private
-conda create -n rag-private python=3.11 -y
-conda activate rag-private
+git clone https://github.com/hamoodsiddiqui/hushdocs.git ~/work/hushdocs
+cd ~/work/hushdocs
+conda create -n hushdocs python=3.11 -y
+conda activate hushdocs
 
 pip install torch                              # CUDA build by default on Linux; CPU works too
 pip install -e ".[dev]"                        # the mcp-rag command, plus pytest and ruff

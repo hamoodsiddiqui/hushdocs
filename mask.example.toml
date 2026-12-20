@@ -1,4 +1,4 @@
-# MCP-RAG masking rules. Copy to ~/.config/mcp-rag/mask.toml (or point
+# HushDocs masking rules. Copy to ~/.config/mcp-rag/mask.toml (or point
 # MCP_RAG_MASK_CONFIG at it). This file stays on your machine: it lists
 # your secrets, so never paste its contents into a prompt.
 

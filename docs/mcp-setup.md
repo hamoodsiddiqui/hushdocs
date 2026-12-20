@@ -1,9 +1,9 @@
-# Using MCP-RAG from Claude Code, Cursor and other MCP clients
+# Using HushDocs from Claude Code, Cursor and other MCP clients
 
 ## 1. Install and index
 
 ```
-conda activate rag-private          # or your own environment
+conda activate hushdocs          # or your own environment
 pip install -e .                    # adds the `mcp-rag` command
 mcp-rag index ~/docs/               # a folder or PDF files: embed and save (slow, once)
 ```
