@@ -29,6 +29,12 @@ detector = "auto"
 # IP_ADDRESS URL NRP CRYPTO MAC_ADDRESS
 # mask_kinds = ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER"]
 
+# Optional: mask only these people's names and leave other names readable.
+# Leave it out to mask every name (the safe default). "Jane" and "Doe" on
+# their own are masked too. Emails, phone numbers, addresses and so on are
+# still masked for everyone: the text rarely says whose they are.
+# people = ["Jane Doe"]
+
 # Your own ID formats. The name becomes the placeholder: <EMPLOYEE_ID_1>.
 [patterns]
 EMPLOYEE_ID = 'EMP-\d{6}'

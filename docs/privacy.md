@@ -61,16 +61,22 @@ tool accepts only `keep` (never-mask) values, which are not secret.
 
 ## Masking less, on purpose
 
-Everything detected is masked by default. Two settings in `mask.toml`
+Everything detected is masked by default. Three settings in `mask.toml`
 narrow that, for when you want the agent to see, say, place names:
 
 - `mask_kinds = ["PERSON", "EMAIL_ADDRESS"]`: only these detected kinds
   are masked; the rest is sent as is.
+- `people = ["Jane Doe"]`: only these people's names are masked ("Jane"
+  and "Doe" on their own too); other names stay readable. A name that
+  shares a word ("John Doe") stays masked. Emails, phones and addresses
+  are still masked for everyone, because the text rarely says whose they
+  are. Names go in this file, not in the chat: a prompt saying "hide Jane
+  Doe" would already have sent the name.
 - `detector = "none"`: no PII model; only your own terms, patterns and
   fields are masked.
 
 Your own terms, patterns and fields always apply. A misspelled kind is
-an error (it would otherwise silently stop masking), and both settings
+an error (it would otherwise silently stop masking), and all three
 print a warning on every CLI command and in the MCP server's log. Check
 the result with `mcp-rag mask --pdf file.pdf` before connecting an agent.
 

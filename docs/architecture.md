@@ -192,7 +192,8 @@ searchable and citable like any text.
    them, but they are never personal data on their own. Also drop values
    that can't be what they are labelled as (`checks.py`): role words
    ("Borrower"), form blanks ("[Your Name]"), an IBAN without digits.
-   Optionally keep only some kinds (`mask_kinds`).
+   Optionally keep only some kinds (`mask_kinds`) or only some people's
+   names (`people`).
 2. **Cut at field labels**: spaCy may read "Jane Doe\nAddress" as one
    name; the label is cut out so the value stored is "Jane Doe".
 3. **Add your terms, patterns and fields.**
@@ -286,7 +287,7 @@ connections during indexing and search once models are cached.
 
 ## 11. Testing and evaluation
 
-- **~490 pytest tests.** `tests/unit/` (~342) is isolated and fast:
+- **~510 pytest tests.** `tests/unit/` (~357) is isolated and fast:
   fake embedders, fake LLMs and hand-made spans, no big models.
   `tests/integration/` uses real files, real models, a real MCP client
   in-process and the server as a subprocess over stdio.

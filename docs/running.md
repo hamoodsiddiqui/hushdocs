@@ -64,6 +64,7 @@ nano ~/.config/mcp-rag/mask.toml
 - `keep_terms`: never mask these (a book's author, a product name).
 - `[patterns]`: your own ID formats as regexes.
 - `[fields]`: extra `Label:` fields.
+- `people`: mask only these people's names, leave other names readable (warned).
 - `mask_kinds` / `detector = "none"`: mask less, on purpose (warned).
 
 This file is private: never paste it into a chat.
@@ -129,7 +130,7 @@ mcp-rag forget                                 # delete saved placeholder mappin
 ## 8. Tests, lint, demo, measurements
 
 ```bash
-pytest tests/unit -q                     # ~342 tests, about a minute, no big models
+pytest tests/unit -q                     # ~357 tests, about a minute, no big models
 pytest -q                                # everything (~500), ~3 minutes, uses the real models
 ruff check --select F src tests          # lint
 bash scripts/demo.sh                     # the whole flow on invented documents

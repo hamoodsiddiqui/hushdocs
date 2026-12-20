@@ -640,3 +640,62 @@ def test_file_name_extension_is_never_masked():
 
     assert s.mask_name("Acme_report.pdf") == "<CUSTOM_1> report.pdf"
     assert s.mask_name("README") == "README"
+
+
+from mcp_rag.privacy.masking import find_spans, is_one_of, name_parts, people_spans  # noqa: E402
+
+
+def names(text, *found):
+    return lambda t: [span(text, w, "PERSON") for w in found]
+
+
+def masked_for(text, people, *found, **kw):
+    spans = find_spans(text, people=people, detector=names(text, *found), **kw)
+    return mask_spans(text, spans)[0]
+
+
+def test_people_masks_only_the_chosen_names():
+    text = "Jane Doe met Omar Hill."
+    assert masked_for(text, ["Jane Doe"], "Jane Doe", "Omar Hill") == "<PERSON_1> met Omar Hill."
+    assert masked_for(text, [], "Jane Doe", "Omar Hill") == "<PERSON_1> met <PERSON_2>."
+
+
+def test_people_are_masked_even_when_the_detector_misses_them():
+    text = "JANE DOE\nJane called. Ms Doe left. Jane\nDoe signed."
+    out = masked_for(text, ["Jane Doe"])
+    assert "jane" not in out.lower() and "doe" not in out.lower()
+
+
+def test_people_parts_need_a_capital():
+    assert masked_for("Will said he will go.", ["Will Hunt"]) == "<PERSON_1> said he will go."
+
+
+def test_people_keeps_names_that_share_a_word_masked():
+    assert masked_for("John Doe called.", ["Jane Doe"], "John Doe") == "<PERSON_1> called."
+
+
+def test_people_leaves_other_kinds_masked_for_everyone():
+    text = "Omar Hill, omar@example.com"
+    found = lambda t: [span(text, "Omar Hill", "PERSON"), span(text, "omar@example.com", "EMAIL_ADDRESS")]  # noqa: E731
+    out, _ = mask_spans(text, find_spans(text, people=["Jane Doe"], detector=found))
+    assert out == "Omar Hill, <EMAIL_ADDRESS_1>"
+
+
+def test_people_applies_to_built_in_name_labels_but_not_your_own():
+    text = "Last name: Hill\nWitness: Hill"
+    assert masked_for(text, ["Jane Doe"]) == text
+    own = {**DEFAULT_FIELDS, "Witness": "PERSON"}
+    assert masked_for("Witness: Omar", ["Jane Doe"], fields=own) == "Witness: <PERSON_1>"
+
+
+def test_name_parts_skip_initials_and_small_words():
+    assert name_parts(["Ana M. de Silva", "Jane Silva"]) == ["Ana", "Silva", "Jane"]
+
+
+def test_is_one_of_compares_whole_words():
+    text = "Janet Doering"
+    assert not is_one_of(span(text, text, "PERSON"), ["Jane Doe"])
+
+
+def test_people_spans_empty_list_finds_nothing():
+    assert people_spans("Jane Doe", []) == []

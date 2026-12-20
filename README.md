@@ -145,7 +145,7 @@ pytest tests/unit          # fast, no big models (about a minute)
 pytest                     # everything; integration tests use the real models
 ```
 
-About 490 tests. Lint with `ruff check --select F src tests`. There is
+About 510 tests. Lint with `ruff check --select F src tests`. There is
 no hosted CI: the unit tests pass from an empty model cache, so anyone
 can run them after cloning.
 
@@ -194,7 +194,7 @@ product names, for example). Needlessly masked words make answers vaguer;
 Every wrong answer took its value from a lookalike document (another
 company's handbook with a different number).
 
-**Tests:** about 490 pass (`pytest`), 342 of them unit tests that need
+**Tests:** about 510 pass (`pytest`), 357 of them unit tests that need
 no large model.
 
 ## Limits (honest)
@@ -227,14 +227,12 @@ no large model.
 | v0.8 | Masking measured on held-out data; extra recognizers; GLiNER as a second detector |
 | v0.9 | Local answers with page citations and "I don't know"; answer quality measured |
 | v1.0 | Security review, packaging, folder indexing, demo script, this README |
-| after 1.0 | Choose which kinds of personal data to mask (`mask_kinds`, `detector = "none"`); one placeholder per value; role words, form blanks and impossible values are no longer masked |
+| after 1.0 | Choose which kinds of personal data to mask (`mask_kinds`, `detector = "none"`); one placeholder per value; role words, form blanks and impossible values are no longer masked; mask only chosen people's names (`people`) |
 
 **Planned:**
 
 - **More masking precision**: product names without digits are still
   sometimes read as people, and ordinary words as nationalities.
-- **Mask chosen people only**: a `people = [...]` setting that masks
-  those names and leaves other people's names readable.
 - **Ready-made setup for Claude Code and Cursor**, including Windows
   with WSL.
 - **Quieter, clearer output**: hide the offline-mode notices, show where

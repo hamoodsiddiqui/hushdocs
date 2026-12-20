@@ -188,6 +188,40 @@ def _field_matches(text: str, fields: dict[str, str]):
             yield kind, m
 
 
+def name_parts(people: list[str]) -> list[str]:
+    """The words of each name that identify someone on their own: "Ana de
+    Silva" -> ["Ana", "Silva"]. Initials and lower-case words are left out."""
+    words = [w.strip(".,") for name in people for w in name.split()]
+    return list(dict.fromkeys(w for w in words if len(w) >= 2 and w[0].isupper()))
+
+
+# A lone "Doe" gives way to any longer finding around it: "John Doe" is
+# one name, not "John <PERSON_1>". (Detector findings score 0.4 or more.)
+PART_SCORE = 0.3
+
+
+def people_spans(text: str, people: list[str]) -> list[PiiSpan]:
+    """PERSON spans for the chosen `people`, without any model.
+
+    - The full name in any case, also broken over two lines.
+    - Each part on its own ("Jane", "Doe"), but only capitalised or in
+      capitals: a lower-case "will" is a word, not Will. Scored low, so a
+      longer finding around it wins.
+    """
+    spans = [replace(s, kind="PERSON") for s in term_spans(text, people)]
+    for part in name_parts(people):
+        for m in re.finditer(rf"(?<!\w)(?:{re.escape(part)}|{re.escape(part.upper())})(?!\w)", text):
+            spans.append(PiiSpan("PERSON", m.start(), m.end(), PART_SCORE, m.group(0)))
+    return spans
+
+
+def is_one_of(span: PiiSpan, people: list[str]) -> bool:
+    """The detected name shares a word with a chosen person. "John Doe" does
+    with "Jane Doe": possibly the same family, so it stays masked."""
+    parts = {p.lower() for p in name_parts(people)}
+    return any(w.lower() in parts for w in re.findall(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", span.text))
+
+
 def add_repeats(text: str, spans: list[PiiSpan], mapping: Mapping | None = None) -> list[PiiSpan]:
     """`spans` plus every other whole-word occurrence of a detected value.
 
@@ -312,6 +346,7 @@ def find_spans(
     fields: dict[str, str] | None = None,
     detector=None,
     kinds=None,
+    people: list[str] = (),
 ) -> list[PiiSpan]:
     """Everything that should be masked, before cleanup: the detector's
     findings (default: Presidio's detect_pii) minus values that can't be
@@ -320,18 +355,31 @@ def find_spans(
 
     `kinds` (e.g. {"PERSON", "EMAIL_ADDRESS"}) keeps only detector findings
     of those kinds; None keeps all. The user's own terms, patterns and
-    fields are always applied: they are explicit choices."""
+    fields are always applied: they are explicit choices.
+
+    `people` (e.g. ["Jane Doe"]) masks the names of those people only:
+    other names found by a detector or a built-in label ("Last name:") are
+    left readable. Every other kind (emails, phones, addresses) is still
+    masked for everyone, because the text rarely says whose it is."""
     fields = DEFAULT_FIELDS if fields is None else fields
+    people = list(people)
     found = [
         sp
         for sp in (detector or detect_pii)(text)
         if not is_generic_word(sp) and not is_false_alarm(sp) and (kinds is None or sp.kind in kinds)
     ]
+    labelled = field_spans(text, fields)
+    if people:
+        built_in = {k: v for k, v in fields.items() if v == "PERSON" and DEFAULT_FIELDS.get(k) == v}
+        own = {k: v for k, v in fields.items() if k not in built_in}
+        found = [sp for sp in found if sp.kind != "PERSON" or is_one_of(sp, people)]
+        labelled = field_spans(text, own) + [sp for sp in field_spans(text, built_in) if is_one_of(sp, people)]
     return (
         cut_at_labels(text, found, label_ranges(text, fields))
         + term_spans(text, list(terms))
         + pattern_spans(text, patterns or {})
-        + field_spans(text, fields)
+        + labelled
+        + people_spans(text, people)
     )
 
 
@@ -378,15 +426,17 @@ def mask(
     never: list[str] = (),
     detector: str | None = None,
     kinds: list[str] | None = None,
+    people: list[str] = (),
 ) -> tuple[str, Mapping]:
     """Detect PII in `text` (default entity kinds) and mask it, together
     with the user's always-mask `terms`, named regex `patterns` and
     labelled `fields` (None means DEFAULT_FIELDS; {} turns them off).
     Anything inside a `never` term stays as it is. `detector` picks the
     PII model(s) by name (see DETECTORS); `kinds` limits which detector
-    kinds are masked (None = all)."""
+    kinds are masked (None = all); `people` limits which names are
+    masked (empty = everyone's)."""
     kinds = None if kinds is None else set(kinds)
-    spans = find_spans(text, terms, patterns, fields, detector=detector_for(detector), kinds=kinds)
+    spans = find_spans(text, terms, patterns, fields, detector=detector_for(detector), kinds=kinds, people=people)
     return mask_spans(text, spans, mapping, never)
 
 

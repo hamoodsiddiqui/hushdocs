@@ -103,7 +103,7 @@ def test_as_kwargs_feeds_mask_spans_pipeline():
     masked, _ = mask_spans(text, term_spans(text, kw["terms"]), never=kw["never"])
 
     assert masked == "Acme Corp"
-    assert set(kw) == {"terms", "never", "patterns", "fields", "detector", "kinds"}
+    assert set(kw) == {"terms", "never", "patterns", "fields", "detector", "kinds", "people"}
 
 
 def test_example_file_in_repo_is_valid():
@@ -162,3 +162,30 @@ def test_narrowing_warning():
     assert "no PII detector" in MaskRules(detector="none").narrowing_warning()
     warning = MaskRules(kinds=frozenset({"PERSON"})).narrowing_warning()
     assert "only these detected kinds are masked: PERSON" in warning
+
+
+def test_people_setting_is_read_and_warned_about_without_names(tmp_path):
+    file = tmp_path / "mask.toml"
+    file.write_text('people = ["Jane Doe"]', encoding="utf-8")
+    rules = load_rules(file)
+    assert rules.people == ("Jane Doe",) and rules.as_kwargs()["people"] == ["Jane Doe"]
+    assert "chosen people" in rules.narrowing_warning() and "Jane" not in rules.narrowing_warning()
+
+
+def test_people_empty_means_everyone(tmp_path):
+    file = tmp_path / "mask.toml"
+    file.write_text("people = []", encoding="utf-8")
+    assert load_rules(file).people == () and load_rules(file).narrowing_warning() is None
+
+
+@pytest.mark.parametrize("value", ['[""]', '["jane doe"]', '"Jane Doe"'])
+def test_people_that_would_mask_nobody_are_refused(tmp_path, value):
+    file = tmp_path / "mask.toml"
+    file.write_text(f"people = {value}", encoding="utf-8")
+    with pytest.raises(ValueError, match="people"):
+        load_rules(file)
+
+
+def test_narrowing_warning_lists_every_narrowing():
+    text = MaskRules(detector="none", people=("Jane Doe",)).narrowing_warning()
+    assert "no PII detector" in text and "chosen people" in text

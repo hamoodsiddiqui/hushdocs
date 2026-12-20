@@ -10,6 +10,7 @@ prompt or an MCP tool call (see docs/privacy.md, "Where your rules live").
     use_default_fields = true            # Address:, Date of birth:, Last name:, Phone:, ...
     detector = "auto"                    # presidio+gliner if installed, else presidio; "none" = only these rules
     mask_kinds = ["PERSON", "EMAIL_ADDRESS"]   # optional: only these detector kinds are masked
+    people = ["Jane Doe"]                # optional: only these people's names are masked
 
     [patterns]                           # NAME = regex  ->  <NAME_1>
     EMPLOYEE_ID = 'EMP-\\d{6}'
@@ -24,13 +25,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from mcp_rag.privacy.gliner_detector import LABELS as GLINER_LABELS
-from mcp_rag.privacy.masking import DEFAULT_FIELDS, DETECTORS, field_spans, pattern_spans
+from mcp_rag.privacy.masking import DEFAULT_FIELDS, DETECTORS, field_spans, name_parts, pattern_spans
 from mcp_rag.privacy.pii import DEFAULT_ENTITIES
 
 ENV_VAR = "MCP_RAG_MASK_CONFIG"
 DEFAULT_PATH = Path("~/.config/mcp-rag/mask.toml")
 
-_KEYS = {"mask_terms", "keep_terms", "use_default_fields", "patterns", "fields", "detector", "mask_kinds"}
+_KEYS = {"mask_terms", "keep_terms", "use_default_fields", "patterns", "fields", "detector", "mask_kinds", "people"}
 
 # Every kind a detector can report (Presidio's and GLiNER's names).
 KNOWN_KINDS = frozenset(DEFAULT_ENTITIES) | frozenset(GLINER_LABELS.values())
@@ -53,6 +54,7 @@ class MaskRules:
     fields: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_FIELDS))
     detector: str = "auto"
     kinds: frozenset[str] | None = None  # detector kinds to mask; None = all
+    people: tuple[str, ...] = ()  # whose names to mask; empty = everyone's
 
     def with_extras(self, mask: list[str] = (), keep: list[str] = ()) -> "MaskRules":
         """A copy with per-question extras (CLI --mask / --keep, MCP keep)."""
@@ -67,6 +69,7 @@ class MaskRules:
             "fields": dict(self.fields),
             "detector": self.detector,
             "kinds": None if self.kinds is None else sorted(self.kinds),
+            "people": list(self.people),
         }
 
     def narrowing_warning(self) -> str | None:
@@ -75,16 +78,22 @@ class MaskRules:
         Masking less is allowed (it's the user's data), but it should never
         be silent: the CLI prints this and the MCP server logs it.
         """
+        warnings = []
         if self.detector == "none":
-            return (
+            warnings.append(
                 'Masking: no PII detector (detector = "none"); only your own terms, patterns and fields are masked.'
             )
-        if self.kinds is not None:
-            return (
+        elif self.kinds is not None:
+            warnings.append(
                 f"Masking: only these detected kinds are masked: {', '.join(sorted(self.kinds))}. "
                 "Other personal data is sent as is."
             )
-        return None
+        if self.people:  # a count, not the names: this text ends up in logs
+            warnings.append(
+                f"Masking: only the names of the {len(self.people)} chosen people (`people`) are masked. "
+                "Other people's names are sent as is."
+            )
+        return "\n".join(warnings) or None
 
 
 def config_path(path: str | Path | None = None) -> Path:
@@ -131,6 +140,9 @@ def load_rules(path: str | Path | None = None) -> MaskRules:
         raise ValueError(f"{file}: detector must be one of {', '.join(DETECTORS)}")
 
     kinds = _kinds(data, file)
+    people = _string_list(data, "people", file)
+    if bad := [p for p in people if not name_parts([p])]:
+        raise ValueError(f"{file}: people needs names written with capitals, e.g. \"Jane Doe\"; got {bad}")
 
     fields = {**(DEFAULT_FIELDS if use_defaults else {}), **extra_fields}
     try:
@@ -138,7 +150,7 @@ def load_rules(path: str | Path | None = None) -> MaskRules:
         field_spans("", fields)  # validates kinds
     except ValueError as err:
         raise ValueError(f"{file}: {err}") from err
-    return MaskRules(tuple(terms), tuple(never), patterns, fields, detector, kinds)
+    return MaskRules(tuple(terms), tuple(never), patterns, fields, detector, kinds, tuple(people))
 
 
 def _kinds(data: dict, file: Path) -> frozenset[str] | None:

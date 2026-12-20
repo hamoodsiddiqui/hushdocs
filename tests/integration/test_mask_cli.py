@@ -81,3 +81,14 @@ def test_one_value_gets_one_placeholder_whatever_found_it(capsys, tmp_path):
 
     assert "X1234567" not in sent
     assert sent.count("<PASSPORT_1>") == 2
+
+
+def test_people_masks_only_chosen_names_and_warns(capsys, tmp_path):
+    rules = tmp_path / "mask.toml"
+    rules.write_text('people = ["Jane Doe"]', encoding="utf-8")
+    text = "Jane Doe met John Smith in the office. Write to john.smith@example.com."
+    assert main(["mask", text, "--config", str(rules)]) == 0
+    out, err = capsys.readouterr()
+    sent = out.split("=== What was hidden")[0]
+    assert "<PERSON_1> met John Smith" in sent and "<EMAIL_ADDRESS_1>" in sent
+    assert "chosen people" in err
