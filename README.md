@@ -98,6 +98,7 @@ claude mcp add mcp-rag -e MCP_RAG_ALLOWED_DIRS=$HOME/papers -- mcp-rag serve --s
 ```
 
 Full setup, the tools, and every setting: `docs/mcp-setup.md`.
+Every command from install to cleanup, in order: `docs/running.md`.
 Always-mask terms (your company, a project name) go in
 `~/.config/mcp-rag/mask.toml` (see `mask.example.toml`), never in the
 chat. Put real names back into an agent's answer on your machine with
