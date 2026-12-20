@@ -45,7 +45,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
-markers = ["slow: needs downloaded models or a GPU (skipped in CI)"]
+markers = ["slow: needs downloaded models or a GPU"]
 
 [tool.ruff]
 line-length = 120

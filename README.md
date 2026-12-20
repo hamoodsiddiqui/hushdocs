@@ -119,12 +119,13 @@ chat. Put real names back into an agent's answer on your machine with
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/unit          # fast, no big models (what CI runs)
+pytest tests/unit          # fast, no big models (about a minute)
 pytest                     # everything; integration tests use the real models
 ```
 
-About 480 tests. CI (`.github/workflows/tests.yml`) runs lint and the
-unit tests on every push.
+About 500 tests. Lint with `ruff check --select F src tests`. There is
+no hosted CI: the unit tests pass from an empty model cache, so anyone
+can run them after cloning.
 
 ## Limits (honest)
 
@@ -144,7 +145,7 @@ unit tests on every push.
 
 Other file types (DOCX, HTML, Markdown), multilingual PII models, a
 larger and independent evaluation set, encrypted index at rest, an
-optional reranker trained for this domain, `pip-audit` in CI.
+optional reranker trained for this domain, hosted CI with `pip-audit`.
 
 ## License
 
