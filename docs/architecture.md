@@ -60,6 +60,7 @@ src/mcp_rag/
 │   └── similarity.py      the original NumPy cosine top-k (v0.1, kept for tests)
 ├── privacy/
 │   ├── pii.py             Presidio + spaCy detector, PiiSpan
+│   ├── checks.py          drops findings that can't be right (role words, form blanks)
 │   ├── recognizers.py     extra regex recognizers (addresses, SWIFT, accounts, PINs, IPv6)
 │   ├── gliner_detector.py GLiNER PII model, sliding windows
 │   ├── masking.py         spans → cleanup → placeholders; restore()
@@ -188,8 +189,10 @@ searchable and citable like any text.
 
 1. **Detect** with the detectors above. Drop generic words that name a
    PII kind or are pronouns ("email", "phone", "she"): detectors tag
-   them, but they are never personal data on their own. Optionally keep
-   only some kinds (`mask_kinds`).
+   them, but they are never personal data on their own. Also drop values
+   that can't be what they are labelled as (`checks.py`): role words
+   ("Borrower"), form blanks ("[Your Name]"), an IBAN without digits.
+   Optionally keep only some kinds (`mask_kinds`).
 2. **Cut at field labels**: spaCy may read "Jane Doe\nAddress" as one
    name; the label is cut out so the value stored is "Jane Doe".
 3. **Add your terms, patterns and fields.**
@@ -283,7 +286,7 @@ connections during indexing and search once models are cached.
 
 ## 11. Testing and evaluation
 
-- **~420 pytest tests.** `tests/unit/` (~275) is isolated and fast:
+- **~490 pytest tests.** `tests/unit/` (~342) is isolated and fast:
   fake embedders, fake LLMs and hand-made spans, no big models.
   `tests/integration/` uses real files, real models, a real MCP client
   in-process and the server as a subprocess over stdio.
@@ -309,8 +312,8 @@ connections during indexing and search once models are cached.
 
 ## 13. Limits and extension points
 
-- **Masking precision**: about half of what is masked isn't personal
-  (precision 0.43–0.55, `docs/pii-results.md`); product and organisation
+- **Masking precision**: a bit under half of what is masked isn't
+  labelled personal (precision 0.54–0.58, `docs/pii-results.md`); product and organisation
   names are common false positives. `keep_terms` fixes them per user.
 - **PDF only, English PII models.** New formats plug in at
   `ingestion/` (anything that yields page dicts); new detectors plug in

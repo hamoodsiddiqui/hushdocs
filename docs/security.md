@@ -49,7 +49,7 @@ model (what masking does) is in `docs/privacy.md`.
   only masks what passes through its tools. Keep the originals outside
   the folder the agent works in, and deny reads of them in the agent's
   permissions (`docs/mcp-setup.md`, "Keep the originals out of reach").
-- **Masking is best-effort.** Measured on held-out data: 15.8% of
+- **Masking is best-effort.** Measured on held-out data: 17.0% of
   documents still leak at least one personal value with GLiNER, 37.6%
   without (`docs/pii-results.md`).
 - **The index holds real text, unencrypted** (`data/index/`), like any

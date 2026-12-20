@@ -129,7 +129,7 @@ mcp-rag forget                                 # delete saved placeholder mappin
 ## 8. Tests, lint, demo, measurements
 
 ```bash
-pytest tests/unit -q                     # ~275 tests, about a minute, no big models
+pytest tests/unit -q                     # ~342 tests, about a minute, no big models
 pytest -q                                # everything (~500), ~3 minutes, uses the real models
 ruff check --select F src tests          # lint
 bash scripts/demo.sh                     # the whole flow on invented documents

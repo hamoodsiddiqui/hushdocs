@@ -74,7 +74,7 @@ locally). Then:
 
 Inside `masking.mask`, for each text:
 ```
-detectors (Presidio + GLiNER)  ->  drop generic words ("email", "she"), keep mask_kinds
+detectors (Presidio + GLiNER)  ->  drop generic words ("email", "she") and impossible values ("Borrower", an IBAN without digits), keep mask_kinds
   -> cut field labels out of findings  -> + your terms, patterns, "Label:" fields
   -> + every repeat of a known value   -> - spans inside keep terms
   -> resolve overlaps (score, then length)  -> one placeholder per value

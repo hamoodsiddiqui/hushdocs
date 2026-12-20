@@ -60,6 +60,31 @@ email does she use?". Those findings are now dropped (`NOT_PII` in
 `masking.py`). Re-measured: recall unchanged (0.809 / 0.941), precision
 0.545 → 0.548 (presidio) and 0.408 → 0.425 (presidio+gliner).
 
+**Update, false alarms (2026-12-21):** findings that can't be what they
+are labelled as are now dropped (`privacy/checks.py`): role words
+("Borrower", "the Insured"), form blanks ("[Your Name]", "____"), an
+IBAN, account, card or phone number without a digit, an email without
+"@", product codes as people ("GPT-4"). Same held-out documents:
+
+| detector | | recall (personal) | precision (lower bound) | leaky docs | masked values |
+|---|---|---|---|---|---|
+| presidio | before | 0.809 | 0.548 | 37.6% | |
+| presidio | after | 0.809 | 0.578 | 37.6% | |
+| presidio+gliner | before | 0.941 | 0.425 | 15.8% | 4071 |
+| **presidio+gliner** | **after** | **0.934** | **0.539** | **17.0%** | **3180** |
+
+- The recall drop is 12 labelled values. All 12 were read by hand: each
+  is a blank or a role the dataset labels as personal ("[Phone Number]",
+  "[Address A]", "the Insurer"), none is a real value. The table still
+  counts them as misses.
+- The rules were chosen on documents 0-499. The held-out run then showed
+  one rule dropping two employee/customer IDs (like "Zh-71984"), so codes
+  with 4 or more digits in a row stay masked. That one change was made
+  after seeing held-out data; it can only mask more, not less.
+- Tried and left out: extra GLiNER labels ("job title", "software",
+  "company") to draw wrong guesses away from "person". Precision moved by
+  less than 0.01.
+
 ## What changed and why
 
 | setup | what it is |
@@ -85,7 +110,8 @@ email does she use?". Those findings are now dropped (`NOT_PII` in
 
 - **Synthetic, English, finance.** Real documents are messier; other
   languages are not covered (spaCy model and recognizers are English).
-- **15.8% of documents still leak something.** Masking lowers risk; it
+- **17.0% of documents still leak something** (15.8% before the
+  false-alarm checks; the difference is form blanks, see above). Masking lowers risk; it
   does not remove it. Don't index documents whose leak you couldn't
   accept, and use `mask_terms` for names you know matter.
 - Dataset labels are imperfect (e.g. strings of `:00:00` labelled as

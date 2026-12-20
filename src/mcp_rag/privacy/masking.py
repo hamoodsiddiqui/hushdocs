@@ -13,6 +13,7 @@ only in one controlled place, after the LLM has answered.
 import re
 from dataclasses import replace
 
+from mcp_rag.privacy.checks import is_false_alarm
 from mcp_rag.privacy.pii import PiiSpan, detect_pii
 
 Mapping = dict[str, str]  # placeholder -> original value
@@ -313,8 +314,9 @@ def find_spans(
     kinds=None,
 ) -> list[PiiSpan]:
     """Everything that should be masked, before cleanup: the detector's
-    findings (default: Presidio's detect_pii) cut at field labels, plus the
-    user's terms, patterns and labelled fields (None = DEFAULT_FIELDS).
+    findings (default: Presidio's detect_pii) minus values that can't be
+    what they are labelled as (privacy/checks.py), cut at field labels, plus
+    the user's terms, patterns and labelled fields (None = DEFAULT_FIELDS).
 
     `kinds` (e.g. {"PERSON", "EMAIL_ADDRESS"}) keeps only detector findings
     of those kinds; None keeps all. The user's own terms, patterns and
@@ -323,7 +325,7 @@ def find_spans(
     found = [
         sp
         for sp in (detector or detect_pii)(text)
-        if not is_generic_word(sp) and (kinds is None or sp.kind in kinds)
+        if not is_generic_word(sp) and not is_false_alarm(sp) and (kinds is None or sp.kind in kinds)
     ]
     return (
         cut_at_labels(text, found, label_ranges(text, fields))

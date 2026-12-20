@@ -87,8 +87,8 @@ the result with `mcp-rag mask --pdf file.pdf` before connecting an agent.
 ## Known limits (honest)
 
 - **Best-effort, never guaranteed. Measured** (`docs/pii-results.md`,
-  held-out synthetic finance documents): Presidio + GLiNER catches 94%
-  of personal values, and **15.8% of documents still leak at least
+  held-out synthetic finance documents): Presidio + GLiNER catches 93%
+  of personal values, and **17.0% of documents still leak at least
   one**; Presidio alone catches 81% (37.6% of documents leak). Without
   GLiNER installed, `auto` falls back to Presidio and warns.
 - **Street addresses** in other formats than "12 Main Street" rely on

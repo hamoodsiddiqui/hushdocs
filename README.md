@@ -26,7 +26,7 @@ text is sent out.
 |---|---|---|
 | Search | Hybrid search (bge-m3 dense + BM25), 512-token chunks | recall@1 0.925, MRR 0.953 on 53 questions over 9 documents |
 | Documents | Scanned pages via local OCR, tables kept as rows, charts described by a local vision model | scanned PDFs: recall@1 0 → 0.925; table rows intact 0/29 → 29/29; chart questions 0 → 1.0 |
-| Privacy | Masking with stable placeholders (`<PERSON_1>`), your own rules, review before sending, restore locally | personal-value recall 0.94, documents with any leak 55% → 16% (held-out) |
+| Privacy | Masking with stable placeholders (`<PERSON_1>`), your own rules, review before sending, restore locally | personal-value recall 0.93, documents with any leak 55% → 17% (held-out) |
 | Answers | `ask` / `ask_documents`: a local Qwen3-4B answers with `[n]` citations or says "I don't know" | 96% correct, 94% cite the right page, 7 of 8 unanswerable questions refused |
 | Agents | MCP server: `search_documents`, `ask_documents`, `list_documents`, `get_document_metadata`, `index_document` | tested through a real MCP client, in-process and over stdio |
 
@@ -145,7 +145,7 @@ pytest tests/unit          # fast, no big models (about a minute)
 pytest                     # everything; integration tests use the real models
 ```
 
-About 420 tests. Lint with `ruff check --select F src tests`. There is
+About 490 tests. Lint with `ruff check --select F src tests`. There is
 no hosted CI: the unit tests pass from an empty model cache, so anyone
 can run them after cloning.
 
@@ -176,12 +176,13 @@ documents 0–499, reported on 500–999):
 
 | Detector | Personal values caught | Precision (lower bound) | Documents leaking at least one value |
 |---|---|---|---|
-| Presidio (rules + spaCy) | 0.809 | 0.548 | 37.6% |
-| **Presidio + GLiNER (default when installed)** | **0.941** | 0.425 | **15.8%** |
+| Presidio (rules + spaCy) | 0.809 | 0.578 | 37.6% |
+| **Presidio + GLiNER (default when installed)** | **0.934** | 0.539 | **17.0%** |
 
-High recall costs precision: about half of what is masked is not
-personal (for example product names read as people). Fixes are planned,
-see Status.
+High recall costs precision: a bit under half of what is masked is not
+labelled as personal in the dataset (cities, web addresses and some
+product names, for example). Needlessly masked words make answers vaguer;
+`keep_terms` fixes repeat cases.
 
 **Local answers** (53 answerable + 8 unanswerable questions):
 
@@ -193,12 +194,12 @@ see Status.
 Every wrong answer took its value from a lookalike document (another
 company's handbook with a different number).
 
-**Tests:** about 420 pass (`pytest`), 275 of them unit tests that need
+**Tests:** about 490 pass (`pytest`), 342 of them unit tests that need
 no large model.
 
 ## Limits (honest)
 
-- **Masking is best-effort.** On held-out synthetic documents, 16% still
+- **Masking is best-effort.** On held-out synthetic documents, 17% still
   leak at least one personal value (38% without GLiNER). English only.
 - **PDF only.** Borderless tables stay plain text. OCR and figure
   descriptions can misread.
@@ -226,14 +227,12 @@ no large model.
 | v0.8 | Masking measured on held-out data; extra recognizers; GLiNER as a second detector |
 | v0.9 | Local answers with page citations and "I don't know"; answer quality measured |
 | v1.0 | Security review, packaging, folder indexing, demo script, this README |
-| after 1.0 | Choose which kinds of personal data to mask (`mask_kinds`, `detector = "none"`); one placeholder per value |
+| after 1.0 | Choose which kinds of personal data to mask (`mask_kinds`, `detector = "none"`); one placeholder per value; role words, form blanks and impossible values are no longer masked |
 
 **Planned:**
 
-- **Masking precision**, from a test on a real document: check that values a
-  model labels as IBAN, card number or email really have that format;
-  don't treat names with digits ("Qwen3-VL-8B") as people; measure
-  before and after on the held-out set.
+- **More masking precision**: product names without digits are still
+  sometimes read as people, and ordinary words as nationalities.
 - **Mask chosen people only**: a `people = [...]` setting that masks
   those names and leaves other people's names readable.
 - **Ready-made setup for Claude Code and Cursor**, including Windows
