@@ -59,5 +59,3 @@ model (what masking does) is in `docs/privacy.md`.
   still identify a famous person from context.
 - **Dependencies** are pinned for direct packages only; no automated
   vulnerability scan is run (`pip-audit` is a sensible next step).
-- **Docker image** (`Dockerfile`) is written but was not built or run on
-  the development machine (no Docker available there).

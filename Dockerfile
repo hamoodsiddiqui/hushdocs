@@ -1,7 +1,5 @@
 # HushDocs in a container (CPU only).
-# NOTE: written for v1.0 but NOT built or run on the development machine
-# (no Docker there). Treat it as a starting point; GPU use needs a CUDA
-# base image and a CUDA torch build instead.
+# For a GPU, use a CUDA base image and a CUDA torch build instead.
 #
 #   docker build -t mcp-rag .
 #   # index a folder of PDFs (first run downloads ~3 GB of models into the cache volume)

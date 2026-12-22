@@ -209,7 +209,6 @@ no large model.
   built by the same author as the system.
 - A document can try prompt injection on `ask_documents`; see
   `docs/security.md`.
-- The `Dockerfile` has not been built (no Docker on the development machine).
 
 ## Status
 
